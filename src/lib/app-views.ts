@@ -1,3 +1,4 @@
+import { parseTransitionNotice, type TransitionNotice } from "./transition-notice";
 import { resolvePanelOperationalFilters } from "./panel-operational-calendar";
 import { parseOperationalCalendar, type OperationalCalendar } from "./operational-calendar";
 import { validCaptureZone, parseCaptureTime, assertCaptureFieldRole, captureTimeFieldIds, validateCaptureBindingChange, type CaptureTimeConfig } from "./capture-time";
@@ -69,6 +70,7 @@ export type AppViewConfig =
   | PanelConfig;
 
 export type PanelConfig = {
+  transitionNotice?: TransitionNotice;
   type: "PANEL";
   schemaVersion: 1;
   layout: {
@@ -367,6 +369,7 @@ const defaultReportTimeFilter = {
 } as const satisfies ReportTimeFilterConfig;
 
 export type AttendanceWorkflowConfig = {
+  transitionNotice?: TransitionNotice;
   captureTime?: CaptureTimeConfig;
   operationalCalendar?: OperationalCalendar;
   repetitionPolicy?: AttendanceRepetitionPolicy;
@@ -439,6 +442,8 @@ export function getAppViewInput(formData: FormData) {
       type: formData.get("type"),
     }),
     rawConfig: {
+      transitionNoticeSpecified: formData.has("transitionNotice"),
+      transitionNotice: transitionNoticeFromForm(formData),
       repetitionPolicy: formData.get("repetitionPolicy") || undefined,
       operationalCalendarSpecified: formData.has("operationalCalendar"),
       operationalCalendar: calendarFromForm(formData),
@@ -640,13 +645,16 @@ export async function updateAppView(
 
   const config = await validateAppViewConfig({
     contractId: authorized.contract.id,
-    rawConfig: input.common.type === "WORKFLOW" ? { ...input.rawConfig,
+    rawConfig: { ...input.rawConfig,
+      ...(!input.rawConfig.transitionNoticeSpecified ? { transitionNotice:(authorized.appView.config as {transitionNotice?:TransitionNotice})?.transitionNotice } : {}),
+      ...(input.common.type === "WORKFLOW" ? {
       ...(!input.rawConfig.operationalCalendarSpecified ? { operationalCalendar:(authorized.appView.config as {operationalCalendar?:OperationalCalendar})?.operationalCalendar } : {}),
       ...(!input.rawConfig.captureTimeSpecified ? {captureTime:(authorized.appView.config as {captureTime?:CaptureTimeConfig})?.captureTime}:{}),
       ...(!input.rawConfig.workflowWritePolicySpecified ? {workflowWritePolicy:(authorized.appView.config as {workflowWritePolicy?:WorkflowWritePolicy})?.workflowWritePolicy}:{}),
       ...(!input.rawConfig.codeSearchSpecified ? {codeSearch:(authorized.appView.config as {codeSearch?:{fieldId:string}})?.codeSearch}:{}),
       ...(!input.rawConfig.subjectPresentationSpecified ? {subjectPresentation:(authorized.appView.config as {subjectPresentation?:SubjectPresentationConfig})?.subjectPresentation}:{})
-    } : input.rawConfig,
+      } : {}),
+    },
     type: input.common.type,
   });
 
@@ -1129,6 +1137,7 @@ async function validateAppViewConfig({
         ...(config.repetitionPolicy ? { repetitionPolicy: config.repetitionPolicy } : {}),
         ...(config.captureTime ? { captureTime: config.captureTime } : {}),
         ...(config.operationalCalendar ? { operationalCalendar: config.operationalCalendar } : {}),
+        ...(config.transitionNotice ? { transitionNotice: config.transitionNotice } : {}),
         personFieldId: config.personFieldId,
         dateFieldId: config.dateFieldId,
         statusFieldId: config.statusFieldId,
@@ -1441,7 +1450,16 @@ const workflowBaseConfigInputSchema = z.object({
   targetEntityTypeId: z.string().trim().min(1, "Selecciona una entidad destino."),
 });
 
+const transitionNoticeInputSchema = z.unknown().transform((value, ctx) => {
+  try { return parseTransitionNotice(value); }
+  catch (error) {
+    ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "Revisa el aviso de transición." });
+    return z.NEVER;
+  }
+}).optional();
+
 const attendanceWorkflowConfigInputSchema = workflowBaseConfigInputSchema.extend({
+  transitionNotice: transitionNoticeInputSchema,
   operationalCalendar: z.custom<OperationalCalendar>(value => { try { return !!parseOperationalCalendar(value); } catch { return false; } }, "Revisa zona, inicio y franjas del día operativo.").optional(),
   captureTime: z.custom<CaptureTimeConfig>(value => { try { return !!parseCaptureTime(value); } catch { return false; } }, "Selecciona un DATETIME y una zona IANA válidos.").optional(),
   repetitionPolicy: z.enum(attendanceRepetitionPolicies).optional(),
@@ -1744,6 +1762,7 @@ const panelModuleSchema = z.object({
   }).strict(),
 }).strict();
 const panelConfigInputSchema = z.object({
+  transitionNotice: transitionNoticeInputSchema,
   schemaVersion: z.literal(1),
   layout: z.object({
     columns: z.number().int().min(1).max(24),
@@ -1861,7 +1880,12 @@ function parseRecordsConfigInput(rawConfig: unknown) {
 function parsePanelConfigInput(rawConfig: unknown) {
   if (isRecord(rawConfig) && typeof rawConfig.panelConfig === "string") {
     try {
-      return parsePanelConfigObject(JSON.parse(rawConfig.panelConfig));
+      const panel = JSON.parse(rawConfig.panelConfig);
+      if (isRecord(panel) && Object.hasOwn(rawConfig, "transitionNotice")) {
+        delete panel.transitionNotice;
+        if (rawConfig.transitionNotice !== undefined) panel.transitionNotice = rawConfig.transitionNotice;
+      }
+      return parsePanelConfigObject(panel);
     } catch (error) {
       if (error instanceof SyntaxError) {
         throw new AppViewConfigError("La configuración del panel no es válida.", "panelConfig");
@@ -1888,6 +1912,7 @@ function parsePanelConfigObject(rawConfig: unknown) {
     throw result.error;
   }
 
+  if (result.data.transitionNotice === undefined) delete result.data.transitionNotice;
   return result.data;
 }
 
@@ -3152,6 +3177,13 @@ function uniqueStrings(values: string[]) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function transitionNoticeFromForm(formData: FormData): unknown {
+  const value = formData.get("transitionNotice");
+  if (!value) return undefined;
+  try { return JSON.parse(String(value)); }
+  catch { throw new AppViewConfigError("El aviso de transición no tiene un formato válido.", "transitionNotice"); }
 }
 
 function toJsonConfig(config: AppViewConfig): Prisma.InputJsonObject {

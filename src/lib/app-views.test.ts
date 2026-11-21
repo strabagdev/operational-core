@@ -3278,3 +3278,24 @@ describe("PANEL dynamic DATE defaults", () => {
     expect(appViewUpdate).not.toHaveBeenCalled();
   });
 });
+
+
+describe("configurable transition notice through the normal editor",()=>{
+ const notice={version:1,text:"Aviso configurable",startsAt:"2027-01-03T05:00:00.000Z",endsAt:"2027-01-05T05:00:00.000Z"};
+ const form=(n:unknown)=>getAppViewInput(formData({type:"WORKFLOW",workflowKey:"attendance",sourceEntityTypeId:"people",targetEntityTypeId:"attendance",personFieldId:"person_field",dateFieldId:"date_field",statusFieldId:"status_field",defaultCheckInOptionId:"present_option",transitionNotice:JSON.stringify(n)}));
+ it("parses Attendance metadata and rejects invalid periods",()=>{const c=parseAppViewConfig({type:"WORKFLOW",config:JSON.parse(JSON.stringify(form(notice).rawConfig))});expect(c).toMatchObject({transitionNotice:notice});expect(()=>parseAppViewConfig({type:"WORKFLOW",config:JSON.parse(JSON.stringify(form({...notice,endsAt:notice.startsAt}).rawConfig))})).toThrow();});
+ it.each(["create","update"])("persists PANEL notice in %s via independent FormData",async operation=>{
+  entityTypeFindFirst.mockResolvedValue(panelEntityType()as never);
+  const input=getAppViewInput(formData({type:"PANEL",panelConfig:JSON.stringify(recordsPanelConfig()),transitionNotice:JSON.stringify(notice)}));
+  if(operation==="create")await createAppView("contract_1","user_1",input);else await updateAppView("contract_1","view_1","user_1",input);
+  expect((operation==="create"?appViewCreate:appViewUpdate).mock.calls[0]?.[0].data.config).toMatchObject({transitionNotice:notice});
+ });
+ it("preserves an existing PANEL notice omitted by an old editor and removes it only explicitly",async()=>{
+  entityTypeFindFirst.mockResolvedValue(panelEntityType()as never);
+  appViewFindFirst.mockResolvedValue({id:"view_1",type:"PANEL",contractId:"contract_1",config:{...recordsPanelConfig(),transitionNotice:notice}}as never);
+  const f=formData({type:"PANEL",panelConfig:JSON.stringify(recordsPanelConfig())});
+  await updateAppView("contract_1","view_1","user_1",getAppViewInput(f));expect(appViewUpdate.mock.calls.at(-1)?.[0].data.config).toMatchObject({transitionNotice:notice});
+  f.set("transitionNotice","");await updateAppView("contract_1","view_1","user_1",getAppViewInput(f));expect(appViewUpdate.mock.calls.at(-1)?.[0].data.config).not.toHaveProperty("transitionNotice");
+ });
+ it("rejects malformed form JSON before saving",()=>expect(()=>getAppViewInput(formData({transitionNotice:"{"}))).toThrow("aviso de transición"));
+});

@@ -1,3 +1,4 @@
+import { TransitionNoticeEditor } from "./transition-notice-editor";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
@@ -2286,3 +2287,10 @@ it("exposes generic relation grouping and inverse counts with a numeric differen
 });
 
 it("restores the configured automatic DATETIME and IANA zone in the actual editor",()=>{const entities=entityTypes.map(e=>e.id!=="attendance"?e:{...e,fields:[...e.fields,{id:"capture",name:"Captura",key:"capture",type:"DATETIME",isActive:true,multiple:false,options:[]}]});const html=renderToStaticMarkup(<AppViewForm action={noopAction} submitLabel="Guardar" entityTypes={entities} initialValues={{active:true,name:"Captura",slug:"capture",sortOrder:0,type:"WORKFLOW",config:{type:"WORKFLOW",workflowKey:"attendance",sourceEntityTypeId:"people",targetEntityTypeId:"attendance",personFieldId:"person_field",dateFieldId:"date_field",statusFieldId:"status_field",defaultCheckInOptionId:"present_option",contextFieldIds:[],captureTime:{fieldId:"capture",timeZone:"America/Santiago"}}}}/>);expect(html).toContain('value="capture" selected=""');expect(html).toMatch(/name="captureTimeZone"[^>]*value="America\/Santiago"/);expect(html).toContain('name="captureTimeFieldId"');});
+
+it("renders notice controls through the normal form with UTC and a single hidden value",()=>{
+ const value=JSON.stringify({version:1,text:"Texto configurable",startsAt:"2027-01-03T05:00:00.000Z",endsAt:"2027-01-05T05:00:00.000Z"});
+ const html=renderToStaticMarkup(<TransitionNoticeEditor value={value}/>);
+ expect(html.match(/name="transitionNotice"/g)).toHaveLength(1);expect(html).toContain("Texto configurable");expect(html).toContain("Vigente desde (UTC)");expect(html).toContain("Vigente hasta (UTC)");
+ expect(renderToStaticMarkup(<TransitionNoticeEditor value=""/>)).not.toContain("datetime-local");
+});

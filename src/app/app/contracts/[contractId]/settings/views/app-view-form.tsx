@@ -67,6 +67,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 import type { AppViewActionState } from "./actions";
+import { TransitionNoticeEditor } from "./transition-notice-editor";
 import { PanelEditorSheet, PanelEditorTopBar } from "./panel-editor-chrome";
 
 type AppViewEntityTypeOption = {
@@ -858,6 +859,9 @@ export function AppViewForm({
         />
       )}
 
+      {type === "PANEL" || type === "WORKFLOW" && workflowKey === "attendance" ? <TransitionNoticeEditor
+        value={valueFromState(state,"transitionNotice", initialValues?.config && "transitionNotice" in initialValues.config && initialValues.config.transitionNotice ? JSON.stringify(initialValues.config.transitionNotice) : "")}
+        errors={state.fieldErrors?.transitionNotice}/>:null}
       {type === "WORKFLOW" && workflowKey === "attendance" ? <OperationalCalendarEditor
         initial={initialValues?.config.type==="WORKFLOW" && initialValues.config.workflowKey==="attendance" ? initialValues.config.operationalCalendar : undefined}
         options={statusField?.options??[]} errors={state.fieldErrors?.operationalCalendar}/>:null}

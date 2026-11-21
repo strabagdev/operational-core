@@ -2049,3 +2049,11 @@ Definición Attendance opcional, DATE automático/manual, franjas SELECT sin sus
 PANEL vinculado: [OPERATIONAL_CALENDAR.md](./OPERATIONAL_CALENDAR.md). Transporte único
 eventOccurredAt y ruta versionada; pendientes conservados. Sin migración, publicación ni
 configuración productiva. Activación captureTime sigue pendiente.
+
+
+## Aviso de transición configurable — 21-11-2026 (local sin publicar)
+
+[TRANSITION_NOTICES.md](./TRANSITION_NOTICES.md): texto y vigencia por AppView Attendance/PANEL,
+conservados en el JSON/caché existente y mostrados en el sector único de comunicaciones.
+Sin cambios en negocio, calendario o pendientes. No activa Misceláneos ni certifica las
+comprobaciones operativas pendientes de sus dispositivos.
