@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "@/lib/presentation-time-zone";
 import { type EntityFieldType, type Prisma } from "@prisma/client";
 
 import { Button } from "@/components/ui/button";
@@ -53,11 +54,13 @@ export function RecordForm({
   relations = [],
   fieldErrors = {},
   automaticCaptureFieldIds = [],
+  presentationTimeZone = "UTC",
 }: {
   action: (formData: FormData) => void | Promise<void>;
   formValues?: Record<string, string[]>;
   fields: Field[];
   automaticCaptureFieldIds?: string[];
+  presentationTimeZone?: string;
   values?: ExistingValue[];
   submitLabel: string;
   relationOptions?: Record<string, RelationOption[]>;
@@ -69,7 +72,7 @@ export function RecordForm({
       {fields.length > 0 ? (
         fields.map((field) => (
           automaticCaptureFieldIds.includes(field.id) ? <div key={field.id} className="grid gap-2 text-sm">
-            <span>{field.name} · Automático</span><span>{getExistingFormValue(field.id,values)?.dateValue?.toISOString() ?? "Hora de captura no disponible"}</span>
+            <span>{field.name} · Automático</span><span>{formatPresentationDateTime(getExistingFormValue(field.id,values)?.dateValue,presentationTimeZone) || "Hora de captura no disponible"}</span>
             <input type="hidden" name={`field_${field.id}`} value={getExistingFormValue(field.id,values)?.dateValue?.toISOString() ?? ""}/>
           </div> : <DynamicField
             field={field}
@@ -299,6 +302,7 @@ function DynamicField({
         step={field.type === "INTEGER" ? "1" : "any"}
         type={getInputType(field.type)}
       />
+      {field.type === "DATETIME" ? <span className="text-xs text-muted-foreground">Edición en UTC; la zona del contrato sólo cambia las consultas.</span> : null}
       {field.type === "MONEY" ? (
         <span className="text-xs text-muted-foreground">
           {getMoneyConfig(field.config).currency}

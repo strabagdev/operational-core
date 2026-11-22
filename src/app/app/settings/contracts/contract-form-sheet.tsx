@@ -1,5 +1,6 @@
 "use client";
 
+import { PresentationTimeZoneField } from "./presentation-time-zone-field";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -28,6 +29,7 @@ type ContractFormValues = {
   code?: string;
   status?: ContractStatus;
   organizationId?: string;
+  presentationTimeZone?: string;
 };
 
 type OrganizationOption = {
@@ -42,6 +44,8 @@ export function ContractFormSheet({
   organizations,
   returnTo,
   successTo,
+  previewInstant,
+  timeZones,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   closeHref: string;
@@ -49,6 +53,8 @@ export function ContractFormSheet({
   organizations: OrganizationOption[];
   returnTo: string;
   successTo: string;
+  previewInstant: string;
+  timeZones: string[];
 }) {
   const router = useRouter();
   const mode = contract?.id ? "edit" : "create";
@@ -163,6 +169,7 @@ export function ContractFormSheet({
                   ) : null}
                 </select>
               </label>
+              <PresentationTimeZoneField initialValue={contract?.presentationTimeZone} previewInstant={previewInstant} timeZones={timeZones}/>
             </div>
             <SheetFooter>
               <div className="flex flex-wrap justify-end gap-2">

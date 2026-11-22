@@ -344,3 +344,11 @@ metadata, authorization and data to one transaction. A conservative contract vec
 referenced AppViews and related entities; per-experience selective reuse is not certified. The
 opt-in protocol adds response metadata without changing business data/queries or legacy clients.
 Stage 1's migration is unchanged; Client receipts and read omission remain separately gated.
+
+
+## Core Contract Presentation Time Zone
+
+Contract.presentationTimeZone is a Core-only consultation preference (UTC by default),
+administered by the existing contract editor with IANA validation and preview. It affects
+metadata and DATETIME labels, never stored instants, DATE, write parsers or experience zones.
+See [CONTRACT_PRESENTATION_TIME_ZONE.md](./CONTRACT_PRESENTATION_TIME_ZONE.md).

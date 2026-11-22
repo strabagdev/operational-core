@@ -292,3 +292,10 @@ describe("record form options", () => {
     expect(html).not.toContain('value="Minería"');
   });
 });
+
+it("changes only automatic DATETIME text while keeping its original hidden ISO and ordinary edit values",()=>{
+ const instant=new Date("2026-11-22T03:09:28.241Z"),empty={textValue:null,integerValue:null,decimalValue:null,booleanValue:null,jsonValue:null};
+ const fields=[{id:"capture",name:"Instant",description:null,type:"DATETIME" as const,required:false,options:[]},{id:"regular",name:"Other instant",description:null,type:"DATETIME" as const,required:false,options:[]}];
+ const html=renderToStaticMarkup(<RecordForm action={async()=>undefined} fields={fields} automaticCaptureFieldIds={["capture"]} presentationTimeZone="America/Santiago" values={[{...empty,entityFieldId:"capture",dateValue:instant},{...empty,entityFieldId:"regular",dateValue:instant}]} submitLabel="Guardar"/>);
+ expect(html).toContain("22-11-2026, 00:09:28 America/Santiago (UTC-03:00)");expect(html).toMatch(/name="field_capture"[^>]*value="2026-11-22T03:09:28.241Z"/);expect(html).toContain('value="2026-11-22T03:09"');expect(html).toContain("Edición en UTC");expect(instant.toISOString()).toBe("2026-11-22T03:09:28.241Z");
+});

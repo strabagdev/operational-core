@@ -74,7 +74,7 @@ export default async function NewEntityRecordPage({
           <CardTitle>Datos del registro</CardTitle>
         </CardHeader>
         <CardContent>
-          <RecordForm automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
+          <RecordForm presentationTimeZone={data.contract.presentationTimeZone} automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
             action={createEntityRecordAction.bind(null, contractId, entityTypeId)}
             fieldErrors={parsedFieldErrors}
             fields={data.entityType.fields}

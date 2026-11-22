@@ -132,6 +132,7 @@ export async function getPlatformOrganization(platformUserId: string, organizati
           name: true,
           status: true,
           updatedAt: true,
+          presentationTimeZone: true,
         },
       },
       externalApps: {

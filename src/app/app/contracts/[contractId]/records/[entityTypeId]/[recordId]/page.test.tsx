@@ -314,3 +314,11 @@ function detailData() {
     },
   };
 }
+
+it("uses one explicit contract zone for Created, Updated and DATETIME while DATE stays unchanged",async()=>{
+ authMock.mockResolvedValue({user:{id:"user_1"}}as never);getRelationOptionsMock.mockResolvedValue({});getIncomingRecordRelationGroupsMock.mockResolvedValue([]);getRecordAuditHistoryMock.mockResolvedValue({events:[],pagination:{}}as never);
+ const instant=new Date("2026-11-22T03:09:28.241Z"),value={textValue:null,integerValue:null,decimalValue:null,booleanValue:null,jsonValue:null};
+ const data={contract:{id:"contract_1",presentationTimeZone:"America/Santiago"},entityType:{id:"entity_1",name:"Sintética",fields:[{id:"captured",name:"Captura",type:"DATETIME",config:null,options:[]},{id:"day",name:"Día",type:"DATE",config:null,options:[]}]},record:{id:"record_1",displayName:"Sintético",createdAt:instant,updatedAt:instant,outgoingRelations:[],values:[{...value,entityFieldId:"captured",dateValue:instant},{...value,entityFieldId:"day",dateValue:new Date("2026-11-22T00:00:00Z")}]}};
+ getAuthorizedEntityRecordMock.mockResolvedValue(data as never);const html=renderToStaticMarkup(await EntityRecordDetailPage({params:Promise.resolve({contractId:"contract_1",entityTypeId:"entity_1",recordId:"record_1"}),searchParams:Promise.resolve({})}));
+ expect(html.match(/22-11-2026, 00:09:28 America\/Santiago \(UTC-03:00\)/g)).toHaveLength(3);expect(html).toContain("22-11-2026");expect(instant.toISOString()).toBe("2026-11-22T03:09:28.241Z");
+});

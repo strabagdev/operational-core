@@ -38,6 +38,7 @@ describe("EntityTypesPage visual layout", () => {
 
   it("keeps entity information, icons, actions and contained card structure", async () => {
     getContractEntityTypesMock.mockResolvedValue({
+      contract:{id:"contract_1",presentationTimeZone:"UTC"},
       entityTypes: [
         {
           _count: { fields: 7 },

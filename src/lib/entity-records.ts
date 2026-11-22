@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "./presentation-time-zone";
 import { protectCaptureValues } from "./capture-time";
 import { assertGenericEntityWritesAllowed, assertRecordDeletionAllowed, assertRelationMutationAllowed } from "./workflow-write-policy";
 import { formatConfiguredDecimal } from "./decimal-precision";
@@ -1884,7 +1885,7 @@ export function deserializeEntityValue(value: {
     config?: Prisma.JsonValue | null;
     options?: Array<{ label: string; value: string }>;
   };
-}) {
+}, presentationTimeZone: string = "UTC") {
   if (value.entityField?.type === "SELECT" && value.textValue) {
     return (
       value.entityField.options?.find((option) => option.value === value.textValue)?.label ??
@@ -1936,16 +1937,7 @@ export function deserializeEntityValue(value: {
     }
 
     if (value.entityField?.type === "DATETIME") {
-      return `${value.dateValue.toLocaleString("es-CL", {
-        timeZone: "UTC",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23",
-      })} UTC`;
+      return formatPresentationDateTime(value.dateValue,presentationTimeZone);
     }
 
     return value.dateValue.toLocaleDateString("es-CL");

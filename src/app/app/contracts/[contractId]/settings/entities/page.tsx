@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "@/lib/presentation-time-zone";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -98,7 +99,7 @@ export default async function EntityTypesPage({
               metadata={[
                 { label: "Campos", value: entityType._count.fields },
                 { label: "Naturaleza", value: getEntityNatureLabel(entityType.nature) },
-                { label: "Actualizado", value: entityType.updatedAt.toLocaleDateString("es-CL") },
+                { label: "Actualizado", value: formatPresentationDateTime(entityType.updatedAt,data.contract.presentationTimeZone) },
                 { label: "Estado", value: entityType.isActive ? "Activo" : "Inactivo" },
               ]}
               title={entityType.name}

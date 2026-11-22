@@ -1,22 +1,21 @@
 # Presentación de DATETIME en Core
 
-Los listados y detalles genéricos de registros presentan DATETIME con fecha, hora,
-minutos y segundos, seguidos de la zona explícita **UTC**. Ejemplo sintético:
-`21-01-2026, 14:23:45 UTC`. No dependen de la zona del servidor o navegador.
+La consulta genérica de registros usa la zona de presentación del contrato, elegida por un
+ADMIN en el editor de contratos. UTC es el valor predeterminado y el fallback legado.
+La fecha, hora, minutos y segundos se acompañan de zona explícita; en zonas distintas de
+UTC se indican además nombre IANA y offset del instante. No depende de la zona del servidor.
 
-DATE conserva su presentación de fecha sola, sin conversión de zona. Un DATETIME
-vacío sigue vacío: no se completa desde auditoría, creación en servidor o medianoche.
+Ejemplo UTC: `22-11-2026, 03:09:28 UTC`.
+El mismo instante con America/Santiago: `22-11-2026, 00:09:28 America/Santiago (UTC-03:00)`.
 
-Ambas pantallas reutilizan `deserializeEntityValue` de `src/lib/entity-records.ts`.
-El DATETIME mantiene íntegros sus milisegundos en almacenamiento; esta presentación
-los omite, sin redondear ni modificar el instante. El detalle utiliza el mismo formato.
+Los listados y detalle usan deserializeEntityValue → formatPresentationDateTime; Creado,
+Actualizado e historial usan el mismo formateador, conservando su significado de metadata.
+DATE sigue como fecha sola, sin conversión de zona. TIME conserva HH:mm. Un DATETIME vacío
+sigue vacío y nunca se completa desde auditoría, creación en servidor o medianoche.
 
-Core no infiere la zona de un workflow al presentar genéricamente una entidad: una
-entidad puede participar en varias experiencias con zonas distintas. Attendance/PANEL
-conservan su presentación IANA configurada. Por ejemplo, `21:10:07 UTC` y `18:10:07
-America/Santiago` pueden corresponder al mismo instante, según la fecha y el offset.
+Los milisegundos y el instante UTC permanecen íntegros en almacenamiento. La presentación
+omite milisegundos sin redondear; ordenamiento, filtros y exportación ISO de Excel no cambian.
+El editor conserva sus valores UTC y ahora lo etiqueta; no se añaden conversiones de entradas.
+Las zonas específicas de Attendance/PANEL no se sustituyen ni se heredan del contrato.
 
-Este ajuste es exclusivamente de lectura/presentación. No modifica formularios,
-parsers, exportación DATETIME de Excel (continúa ISO), API, consultas, ordenamiento,
-DATE operativo, captura, auditoría, datos, sincronización ni configuraciones.
-No incorpora nombres/IDs de entidades o contratos al código.
+Configuración, migración, compatibilidad y alcance: [CONTRACT_PRESENTATION_TIME_ZONE.md](./CONTRACT_PRESENTATION_TIME_ZONE.md).

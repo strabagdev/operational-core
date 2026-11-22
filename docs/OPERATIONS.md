@@ -329,3 +329,13 @@ Retencion recomendada inicial:
 - mensuales: 3 meses.
 
 No implementar almacenamiento externo sin infraestructura aprobada.
+
+
+## Proposed Contract Presentation Time Zone Migration — local only
+
+20261122000100_contract_presentation_time_zone adds a UTC-defaulted presentation column to
+Contract. It requires an authorized migration before the new Prisma client/code runs.
+Railway preDeploy executes prisma migrate deploy, so a future push must explicitly include
+approval of this migration. No production migration/configuration is authorized by the local
+review. Keep the additive column on code rollback; never rewrite records or restore storage.
+Full scope: [CONTRACT_PRESENTATION_TIME_ZONE.md](./CONTRACT_PRESENTATION_TIME_ZONE.md).

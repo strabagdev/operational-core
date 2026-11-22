@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "@/lib/presentation-time-zone";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -80,7 +81,7 @@ export default async function ActivityPage({
                         )}
                       </td>
                       <td className="py-3 pr-4">
-                        {event.createdAt.toLocaleString("es-CL")}
+                        {formatPresentationDateTime(event.createdAt,data.contract.presentationTimeZone)}
                       </td>
                     </tr>
                   ))

@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "@/lib/presentation-time-zone";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Edit, Power, PowerOff } from "lucide-react";
@@ -142,7 +143,7 @@ export default async function PlatformOrganizationDetailPage({
                         <td className="px-3 py-2 text-muted-foreground">{contract.code}</td>
                         <td className="px-3 py-2"><Badge>{contract.status}</Badge></td>
                         <td className="px-3 py-2 text-muted-foreground">
-                          {contract.updatedAt.toLocaleDateString("es-CL")}
+                          {formatPresentationDateTime(contract.updatedAt,contract.presentationTimeZone)}
                         </td>
                       </tr>
                     ))}

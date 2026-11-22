@@ -100,7 +100,7 @@ export default async function EntityRecordsPage({
             entityField: fieldConfig
               ? { type: fieldConfig.type, config: fieldConfig.config, options: fieldConfig.options }
               : undefined,
-          })
+          }, data.contract.presentationTimeZone)
           : "",
       };
     }),

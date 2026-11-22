@@ -64,6 +64,7 @@ export async function updateContractAction(contractId: string, formData: FormDat
 
   revalidatePath(contractsPath);
   revalidatePath("/app");
+  revalidatePath(`/app/contracts/${contractId}`, "layout");
   redirect(withMessage(successTo, "notice", "Cambios guardados."));
 }
 

@@ -43,6 +43,9 @@ export default async function SettingsPage({
       />
 
       <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <SummaryCard title="Fechas y horas" description="Elige la zona de presentación de Core con vista previa, sin cambiar las zonas de las experiencias."
+          icon={<LayoutDashboard aria-hidden="true" className="h-4 w-4"/>}
+          actions={<Button asChild variant="outline"><Link href={`/app/settings/contracts?status=ALL&editContract=${contract.id}`}>Configurar zona</Link></Button>}/>
         <SummaryCard
           actions={(
             <Button asChild variant="outline">

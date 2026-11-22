@@ -41,6 +41,8 @@ describe("SettingsPage", () => {
 
     expect(getAuthorizedContractAdminMock).toHaveBeenCalledWith("contract_1", "admin_1");
     expect(html).toContain("Configuración");
+    expect(html).toContain("Fechas y horas");
+    expect(html).toContain("/app/settings/contracts?status=ALL&amp;editContract=contract_1");
     expect(html).toContain("Contrato Demo");
     expect(html).toContain("Organización Demo");
     expect(html).toContain("Tipos de entidad");

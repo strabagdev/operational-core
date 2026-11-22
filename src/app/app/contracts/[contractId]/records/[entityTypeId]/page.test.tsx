@@ -134,6 +134,7 @@ describe("EntityRecordsPage", () => {
 
 function entityRecordsData() {
   return {
+    contract: {id:"contract_1",presentationTimeZone:"UTC"},
     entityType: {
       fields: [
         { config: null, id: "procedure_field", name: "Procedimiento", options: [], type: "TEXT" },
@@ -165,3 +166,8 @@ function entityRecordsData() {
     sort: { key: "field:procedure_field", direction: "asc" },
   };
 }
+
+it("passes the authorized contract zone to the list formatter",async()=>{
+ authMock.mockResolvedValue({user:{id:"user_1"}}as never);getEntityRecordsMock.mockResolvedValue({...entityRecordsData(),contract:{id:"contract_1",presentationTimeZone:"America/Santiago"}}as never);
+ await EntityRecordsPage({params:Promise.resolve({contractId:"contract_1",entityTypeId:"versions"}),searchParams:Promise.resolve({})});expect(deserializeEntityValueMock).toHaveBeenCalledWith(expect.anything(),"America/Santiago");
+});

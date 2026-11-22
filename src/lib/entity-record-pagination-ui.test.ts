@@ -128,9 +128,7 @@ describe("entity record pagination UI", () => {
   it("shows record creation and update metadata only on the profile page", () => {
     expect(recordDetailSource).toContain("<CardTitle>Metadata</CardTitle>");
     expect(recordDetailSource).toContain("<dt className=\"text-sm font-medium\">Creado</dt>");
-    expect(recordDetailSource).toContain("data.record.createdAt.toLocaleString(\"es-CL\")");
     expect(recordDetailSource).toContain("<dt className=\"text-sm font-medium\">Actualizado</dt>");
-    expect(recordDetailSource).toContain("data.record.updatedAt.toLocaleString(\"es-CL\")");
     expect(recordDetailSource).toContain("entityRecordEditPath(contractId, entityTypeId, recordId)");
     expect(recordDetailSource).toContain("getAuthorizedEntityRecord(");
   });

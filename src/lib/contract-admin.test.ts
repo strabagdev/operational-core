@@ -3,6 +3,7 @@ vi.mock("./workflow-write-policy",async importOriginal=>({...await importOrigina
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getContractFormInput,
   archiveContractForAdmin,
   ContractAdminError,
   createContractForAdmin,
@@ -452,4 +453,27 @@ describe("contract administration", () => {
       }),
     );
   });
+});
+
+
+describe("contract presentation zone setting",()=>{
+ it("persists and audits an explicit zone with existing admin permissions",async()=>{
+  const currentTx=tx();transaction.mockImplementation(async callback=>callback(currentTx as never));contractFindFirst.mockResolvedValueOnce(contract({presentationTimeZone:"UTC"})as never).mockResolvedValueOnce(null);
+  await updateContractForAdmin("admin","contract_1",{name:"Demo Contract",code:"DEMO-001",status:"ACTIVE",presentationTimeZone:"America/Santiago"});
+  expect(currentTx.contract.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({presentationTimeZone:"America/Santiago"})}));
+  expect(currentTx.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({action:"CONTRACT_UPDATED",changes:{create:[expect.objectContaining({fieldName:"Zona de presentación",oldValue:"UTC",newValue:"America/Santiago"})]}})}));
+ });
+ it("does not reset an explicit zone when a legacy form changes another contract property",async()=>{
+  const currentTx=tx();transaction.mockImplementation(async callback=>callback(currentTx as never));contractFindFirst.mockResolvedValueOnce(contract({presentationTimeZone:"America/Santiago"})as never).mockResolvedValueOnce(null);
+  await updateContractForAdmin("admin","contract_1",{name:"New name",code:"DEMO-001",status:"ACTIVE"});expect(currentTx.contract.update.mock.calls[0][0].data).not.toHaveProperty("presentationTimeZone");
+ });
+ it("rejects invalid zones before a mutation and keeps unauthorized contracts unavailable",async()=>{
+  contractFindFirst.mockResolvedValueOnce(contract()as never);
+  await expect(updateContractForAdmin("admin","contract_1",{name:"Demo",code:"A",status:"ACTIVE",presentationTimeZone:"-03:00"})).rejects.toThrow("zona IANA");expect(transaction).not.toHaveBeenCalled();
+  contractFindFirst.mockResolvedValueOnce(null);expect(await updateContractForAdmin("member","other",{name:"Demo",code:"A",status:"ACTIVE",presentationTimeZone:"UTC"})).toBeNull();expect(transaction).not.toHaveBeenCalled();
+ });
+});
+
+it("validates the normal contract FormData and preserves omission for old clients",()=>{
+ const f=new FormData();f.set("name","Demo");f.set("code","DEMO");expect(getContractFormInput(f)).not.toHaveProperty("presentationTimeZone");f.set("presentationTimeZone","America/Santiago");expect(getContractFormInput(f).presentationTimeZone).toBe("America/Santiago");f.set("presentationTimeZone","Mars/Olympus");expect(()=>getContractFormInput(f)).toThrow("zona IANA");
 });

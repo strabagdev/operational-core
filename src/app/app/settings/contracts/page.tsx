@@ -1,3 +1,4 @@
+import { formatPresentationDateTime, presentationTimeZones } from "@/lib/presentation-time-zone";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { MoreHorizontal } from "lucide-react";
@@ -178,8 +179,8 @@ export default async function ContractAdministrationPage({
                   <div className="grid gap-1 text-sm text-muted-foreground md:grid-cols-2">
                     <span>Código: {contract.code}</span>
                     <span>Organización: {contract.organization.name}</span>
-                    <span>Creado: {contract.createdAt.toLocaleDateString("es-CL")}</span>
-                    <span>Actualizado: {contract.updatedAt.toLocaleDateString("es-CL")}</span>
+                    <span>Creado: {formatPresentationDateTime(contract.createdAt,contract.presentationTimeZone)}</span>
+                    <span>Actualizado: {formatPresentationDateTime(contract.updatedAt,contract.presentationTimeZone)}</span>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 md:justify-end">
@@ -266,6 +267,8 @@ export default async function ContractAdministrationPage({
 
       {createOpen ? (
         <ContractFormSheet
+          previewInstant={new Date().toISOString()}
+          timeZones={presentationTimeZones()}
           action={createContractAction}
           closeHref={closeHref}
           organizations={data.organizations}
@@ -275,6 +278,8 @@ export default async function ContractAdministrationPage({
       ) : null}
       {editingContract ? (
         <ContractFormSheet
+          previewInstant={new Date().toISOString()}
+          timeZones={presentationTimeZones()}
           action={updateContractAction.bind(null, editingContract.id)}
           closeHref={closeHref}
           contract={{
@@ -283,6 +288,7 @@ export default async function ContractAdministrationPage({
             code: editingContract.code,
             status: editingContract.status,
             organizationId: editingContract.organizationId,
+            presentationTimeZone: editingContract.presentationTimeZone,
           }}
           organizations={data.organizations}
           returnTo={buildContractsHref(basePath, params, {

@@ -1,3 +1,4 @@
+import { formatPresentationDateTime } from "@/lib/presentation-time-zone";
 import { captureTimeFieldIds } from "@/lib/capture-time";
 import { prisma as capturePrisma } from "@/lib/prisma";
 import Link from "next/link";
@@ -145,13 +146,13 @@ export default async function EntityRecordDetailPage({
             <div className="grid gap-1">
               <dt className="text-sm font-medium">Creado</dt>
               <dd className="text-sm text-muted-foreground">
-                {data.record.createdAt.toLocaleString("es-CL")}
+                {formatPresentationDateTime(data.record.createdAt,data.contract.presentationTimeZone)}
               </dd>
             </div>
             <div className="grid gap-1">
               <dt className="text-sm font-medium">Actualizado</dt>
               <dd className="text-sm text-muted-foreground">
-                {data.record.updatedAt.toLocaleString("es-CL")}
+                {formatPresentationDateTime(data.record.updatedAt,data.contract.presentationTimeZone)}
               </dd>
             </div>
           </dl>
@@ -164,7 +165,7 @@ export default async function EntityRecordDetailPage({
         </CardHeader>
         <CardContent>
           {isEditing ? (
-            <RecordForm automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
+            <RecordForm presentationTimeZone={data.contract.presentationTimeZone} automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
               action={updateEntityRecordAction.bind(
                 null,
                 contractId,
@@ -181,6 +182,7 @@ export default async function EntityRecordDetailPage({
             />
           ) : (
             <RecordReadView
+              presentationTimeZone={data.contract.presentationTimeZone}
               contractId={contractId}
               fields={data.entityType.fields}
               relations={data.record.outgoingRelations}
@@ -212,7 +214,7 @@ export default async function EntityRecordDetailPage({
                     {event.actorUser?.name ?? event.actorUser?.email ?? "Sistema"}
                   </div>
                   <div className="text-muted-foreground">
-                    {event.createdAt.toLocaleString("es-CL")} ·{" "}
+                    {formatPresentationDateTime(event.createdAt,data.contract.presentationTimeZone)} ·{" "}
                     {auditActionLabels[event.action]}
                   </div>
                   <div>{event.summary}</div>
@@ -302,11 +304,13 @@ function IncomingRelationsSummary({
 }
 
 function RecordReadView({
+  presentationTimeZone = "UTC",
   contractId,
   fields,
   relations,
   values,
 }: {
+  presentationTimeZone?: string;
   contractId: string;
   fields: Array<{
     id: string;
@@ -358,7 +362,7 @@ function RecordReadView({
                 config: field.config,
                 options: field.options,
               },
-            })
+            }, presentationTimeZone)
           : "";
 
         return (

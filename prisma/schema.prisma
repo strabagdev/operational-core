@@ -157,6 +157,7 @@ model Contract {
   name                String
   code                String
   description         String?
+  presentationTimeZone String             @default("UTC")
   status              ContractStatus      @default(ACTIVE)
   slug                String
   organization        Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)

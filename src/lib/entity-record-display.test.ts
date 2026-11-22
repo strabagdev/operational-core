@@ -137,3 +137,10 @@ describe("entity record display values", () => {
     ).toBe("$5.269.808.713");
   });
 });
+
+
+it("applies a contract zone to DATETIME only, leaving DATE and its stored instant untouched",()=>{
+ const dateValue=new Date("2026-11-22T03:09:28.241Z"),value={textValue:null,integerValue:null,decimalValue:null,booleanValue:null,dateValue,jsonValue:null};
+ expect(deserializeEntityValue({...value,entityField:{type:"DATETIME"}},"America/Santiago")).toBe("22-11-2026, 00:09:28 America/Santiago (UTC-03:00)");
+ expect(deserializeEntityValue({...value,dateValue:new Date("2026-11-22T00:00:00Z"),entityField:{type:"DATE"}},"America/Santiago")).toBe("22-11-2026");expect(dateValue.toISOString()).toBe("2026-11-22T03:09:28.241Z");
+});

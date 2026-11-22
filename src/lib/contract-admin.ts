@@ -1,3 +1,4 @@
+import { validPresentationTimeZone } from "./presentation-time-zone";
 import { assertContractPurgeAllowed } from "./workflow-write-policy";
 import { Prisma, type ContractStatus } from "@prisma/client";
 import { z } from "zod";
@@ -15,6 +16,7 @@ export const contractFormSchema = z.object({
   code: z.string().trim().min(1, "El código es obligatorio."),
   status: z.enum(["ACTIVE", "INACTIVE", "ARCHIVED"]).default("ACTIVE"),
   organizationId: z.string().trim().optional(),
+  presentationTimeZone: z.string().trim().refine(validPresentationTimeZone, "Elige UTC o una zona IANA válida.").optional(),
 });
 
 export type ContractFormInput = z.infer<typeof contractFormSchema>;
@@ -32,6 +34,7 @@ export function getContractFormInput(formData: FormData): ContractFormInput {
     code: formData.get("code"),
     status: formData.get("status") || "ACTIVE",
     organizationId: formData.get("organizationId") || undefined,
+    ...(formData.has("presentationTimeZone") ? {presentationTimeZone:formData.get("presentationTimeZone")} : {}),
   });
 }
 
@@ -95,6 +98,7 @@ export async function userCanManageContracts(userId: string) {
 }
 
 export async function createContractForAdmin(userId: string, input: ContractFormInput) {
+  const presentationTimeZone = contractFormSchema.shape.presentationTimeZone.parse(input.presentationTimeZone);
   const organization = await resolveAdminOrganization(userId, input.organizationId);
   const code = input.code.trim();
   const name = input.name.trim();
@@ -112,6 +116,7 @@ export async function createContractForAdmin(userId: string, input: ContractForm
         code,
         slug: await uniqueContractSlug(tx, organization.id, name),
         status: input.status,
+        ...(presentationTimeZone !== undefined ? {presentationTimeZone} : {}),
       },
       include: { organization: true },
     });
@@ -131,6 +136,7 @@ export async function createContractForAdmin(userId: string, input: ContractForm
         { fieldName: "Nombre", oldValue: Prisma.JsonNull, newValue: contract.name },
         { fieldName: "Código", oldValue: Prisma.JsonNull, newValue: contract.code },
         { fieldName: "Estado", oldValue: Prisma.JsonNull, newValue: contract.status },
+        ...(presentationTimeZone !== undefined ? [{fieldName:"Zona de presentación",oldValue:Prisma.JsonNull,newValue:presentationTimeZone}] : []),
       ],
     });
 
@@ -149,6 +155,9 @@ export async function updateContractForAdmin(
     return null;
   }
 
+  const presentationTimeZone = contractFormSchema.shape.presentationTimeZone.parse(input.presentationTimeZone);
+  const previousTimeZone = contract.presentationTimeZone ?? "UTC";
+  const timeZoneChanged = presentationTimeZone !== undefined && presentationTimeZone !== previousTimeZone;
   const code = input.code.trim();
   const name = input.name.trim();
 
@@ -159,7 +168,7 @@ export async function updateContractForAdmin(
   });
 
   const statusChanged = contract.status !== input.status;
-  const detailChanged = contract.name !== name || contract.code !== code;
+  const detailChanged = contract.name !== name || contract.code !== code || timeZoneChanged;
 
   if (!statusChanged && !detailChanged) {
     return contract;
@@ -172,6 +181,7 @@ export async function updateContractForAdmin(
         name,
         code,
         status: input.status,
+        ...(presentationTimeZone !== undefined ? {presentationTimeZone} : {}),
       },
       include: { organization: true },
     });
@@ -189,6 +199,7 @@ export async function updateContractForAdmin(
         changes: [
           { fieldName: "Nombre", oldValue: contract.name, newValue: updated.name },
           { fieldName: "Código", oldValue: contract.code, newValue: updated.code },
+          ...(timeZoneChanged ? [{fieldName:"Zona de presentación",oldValue:previousTimeZone,newValue:presentationTimeZone!}] : []),
         ].filter((change) => change.oldValue !== change.newValue),
       });
     }

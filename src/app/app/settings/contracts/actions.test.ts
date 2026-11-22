@@ -6,9 +6,10 @@ import { requireAuthenticatedUser } from "@/lib/auth-guards";
 import {
   contractAdminFriendlyError,
   createContractForAdmin,
+  updateContractForAdmin,
 } from "@/lib/contract-admin";
 
-import { createContractAction } from "./actions";
+import { createContractAction, updateContractAction } from "./actions";
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("@/lib/contract-admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/contract-admin")>()),
   contractAdminFriendlyError: vi.fn(),
   createContractForAdmin: vi.fn(),
+  updateContractForAdmin: vi.fn(),
 }));
 
 const createContractForAdminMock = vi.mocked(createContractForAdmin);
@@ -93,10 +95,12 @@ function contractFormData({
   code = "NEW-001",
   name = "Nuevo contrato",
   organizationId,
+  presentationTimeZone,
   returnTo = "/app/settings/contracts?createContract=1",
   status = "ACTIVE",
   successTo = "/app/settings/contracts",
 }: {
+  presentationTimeZone?: string;
   code?: string;
   name?: string;
   organizationId?: string;
@@ -106,6 +110,7 @@ function contractFormData({
 } = {}) {
   const formData = new FormData();
 
+  if(presentationTimeZone!==undefined)formData.set("presentationTimeZone",presentationTimeZone);
   formData.set("code", code);
   formData.set("name", name);
   formData.set("returnTo", returnTo);
@@ -118,3 +123,9 @@ function contractFormData({
 
   return formData;
 }
+
+it("saves an explicit IANA zone through the existing authenticated server action and invalidates contract pages",async()=>{
+ vi.mocked(updateContractForAdmin).mockResolvedValue({id:"contract_1"}as never);
+ await expect(updateContractAction("contract_1",contractFormData({name:"Demo",code:"DEMO",presentationTimeZone:"America/Santiago",successTo:"/app/settings/contracts"}))).rejects.toThrow("NEXT_REDIRECT:");
+ expect(updateContractForAdmin).toHaveBeenCalledWith("admin_1","contract_1",expect.objectContaining({presentationTimeZone:"America/Santiago"}));expect(revalidatePathMock).toHaveBeenCalledWith("/app/contracts/contract_1","layout");
+});
