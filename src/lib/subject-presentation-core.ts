@@ -22,7 +22,7 @@ export async function withSubjectPresentation<T extends object>(data:T,context:{
  try {definition=buildSubjectPresentationDefinition(context.config.subjectPresentation,context.sourceEntityType);}catch{return {...data,subjectPresentationIssue:"La presentación configurada no está disponible; se conserva la identificación anterior."};}
  if(!definition)return data;
  type Row=Record<string,unknown>;const raw=data as Row;
- const arrays=[raw.items,raw.subjects,Array.isArray(raw.latest)?raw.latest:(raw.latest as Row|undefined)?.items].filter(Array.isArray) as Row[][];
+ const arrays=[raw.items,raw.subjects,raw.dailyRecords,Array.isArray(raw.latest)?raw.latest:(raw.latest as Row|undefined)?.items].filter(Array.isArray) as Row[][];
  const subjects=arrays.flat().map(row=>row.subject??row.person).filter((x):x is {id:string;displayName:string}=>!!x&&typeof x==="object"&&"id" in x);
  const ids=[...new Set(subjects.map(s=>s.id))];
  try {
@@ -43,6 +43,6 @@ export async function withSubjectPresentation<T extends object>(data:T,context:{
    projections.set(record.id,projectSubject(definition,record.id,serialized.values,inaccessible,record.updatedAt.toISOString(),capturedAt));
   }
   const decorate=(rows:Row[])=>rows.map(row=>{const key=row.subject?"subject":"person";const subject=row[key] as {id:string;displayName:string}|null;if(!subject)return row;return {...row,[key]:{...subject,...(projections.has(subject.id)?{presentation:projections.get(subject.id)}:{})}};});
-  return {...data,subjectPresentation:definition,...(Array.isArray(raw.items)?{items:decorate(raw.items)}:{}),...(Array.isArray(raw.subjects)?{subjects:decorate(raw.subjects)}:{}),...(Array.isArray(raw.latest)?{latest:decorate(raw.latest)}:raw.latest&&typeof raw.latest==="object"?{latest:{...raw.latest,items:decorate((raw.latest as Row).items as Row[])}}:{})} as T&{subjectPresentation:SubjectPresentationDefinition};
+  return {...data,subjectPresentation:definition,...(Array.isArray(raw.items)?{items:decorate(raw.items)}:{}),...(Array.isArray(raw.subjects)?{subjects:decorate(raw.subjects)}:{}),...(Array.isArray(raw.dailyRecords)?{dailyRecords:decorate(raw.dailyRecords)}:{}),...(Array.isArray(raw.latest)?{latest:decorate(raw.latest)}:raw.latest&&typeof raw.latest==="object"?{latest:{...raw.latest,items:decorate((raw.latest as Row).items as Row[])}}:{})} as T&{subjectPresentation:SubjectPresentationDefinition};
  }catch{return {...data,subjectPresentation:definition,subjectPresentationIssue:"No se pudieron preparar los datos de presentación; las operaciones del registro siguen disponibles."};}
 }

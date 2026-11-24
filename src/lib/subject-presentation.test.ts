@@ -33,3 +33,18 @@ it("multipart editor input preserves ordered IDs and historical config is absent
  expect(getAppViewInput(f).rawConfig.subjectPresentation).toEqual(config);expect(getAppViewInput(f).rawConfig.subjectPresentationSpecified).toBe(true);f.delete("subjectPresentation");expect(getAppViewInput(f).rawConfig.subjectPresentationSpecified).toBe(false);
  const stored={type:"WORKFLOW" as const,config:{workflowKey:"attendance",sourceEntityTypeId:"source",targetEntityTypeId:"target",personFieldId:"rel",dateFieldId:"date",statusFieldId:"state",defaultCheckInOptionId:"option",subjectPresentation:config}};expect(parseAppViewConfig(stored)).toMatchObject({subjectPresentation:config});delete(stored.config as {subjectPresentation?:unknown}).subjectPresentation;expect(parseAppViewConfig(stored)).not.toHaveProperty("subjectPresentation");
 });
+
+it("enriches every daily record through the same batch, including subjects absent from items/latest",async()=>{
+ const simple={version:1 as const,titleFieldIds:["a"],secondaryFieldIds:[]};
+ vi.mocked(prisma.entityRecord.findMany).mockResolvedValue(["one","two"].map(id=>({id,displayName:id,updatedAt:new Date("2026-11-24T09:00:00Z"),values:[{entityFieldId:"a",textValue:"Name "+id}],outgoingRelations:[]}))as never);
+ const data={items:[{person:{id:"one",displayName:"ID-1"}}],latest:[],dailyRecords:[{person:{id:"one",displayName:"ID-1"},attendance:{recordId:"event-1",updatedAt:"v1"}},{person:{id:"one",displayName:"ID-1"},attendance:{recordId:"event-2",updatedAt:"v2"}},{person:{id:"two",displayName:"ID-2"},attendance:{recordId:"event-3",updatedAt:"v3"}}]};const before=JSON.stringify(data);
+ const result=await withSubjectPresentation(data,{config:{subjectPresentation:simple},sourceEntityType:source},"contract");
+ const projected=result as unknown as{items:{person:{presentation:unknown}}[];dailyRecords:{person:{id:string;displayName:string;presentation:{cells:{value:unknown}[]}};attendance:unknown}[]};
+ expect(projected.dailyRecords[0].person.presentation).toEqual(projected.items[0].person.presentation);expect(projected.dailyRecords[1].person.presentation).toEqual(projected.items[0].person.presentation);expect(projected.dailyRecords[2].person.presentation.cells[0].value).toBe("Name two");expect(projected.dailyRecords.map(x=>x.attendance)).toEqual(data.dailyRecords.map(x=>x.attendance));expect(projected.dailyRecords.map(x=>x.person.displayName)).toEqual(["ID-1","ID-1","ID-2"]);expect(JSON.stringify(data)).toBe(before);
+ expect(prisma.entityRecord.findMany).toHaveBeenCalledOnce();expect(prisma.entityRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({entityTypeId:"source",entityType:{contractId:"contract",isActive:true},id:{in:["one","two"]}})}));
+});
+it("daily-record presentation keeps the existing inaccessible relation handling",async()=>{
+ vi.mocked(prisma.entityRecord.findMany).mockResolvedValue([{id:"one",displayName:"ID",updatedAt:new Date(),values:[],outgoingRelations:[{sourceFieldId:"rel",targetRecordId:"forbidden",targetRecord:{id:"forbidden",displayName:"DO_NOT_EXPOSE",entityTypeId:"target",entityType:{contractId:"other",isActive:true}}}]}]as never);
+ const result=await withSubjectPresentation({dailyRecords:[{person:{id:"one",displayName:"ID"},attendance:{recordId:"event"}}]},{config:{subjectPresentation:config},sourceEntityType:source},"contract");
+ const row=result as unknown as {dailyRecords:{person:{presentation:{cells:{fieldId:string;status:string}[]}}}[]};expect(row.dailyRecords[0].person.presentation?.cells.find(x=>x.fieldId==="rel")?.status).toBe("inaccessible");expect(JSON.stringify(result)).not.toContain("DO_NOT_EXPOSE");expect(prisma.entityRecord.findMany).toHaveBeenCalledOnce();
+});

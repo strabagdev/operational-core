@@ -49,4 +49,17 @@ suite("subject presentation real local PostgreSQL",()=>{
   expect(many.subject.presentation.fingerprint).toBe(one.subject.presentation.fingerprint);expect(many.subject.displayName).toBe(one.subject.displayName);expect(many.current).toEqual(one.current);
   const denied=await getStateUpdateWorkflow({contractId:id("contract"),appViewId:state,userId:id("unassigned-user"),date,search:"0001"});expect(denied.ok).toBe(false);if(!denied.ok)expect(denied.response.status).toBe(403);
  });
+ it("projects every daily event with the same subject metadata without changing rows",async()=>{
+  const view=await prisma.appView.findUniqueOrThrow({where:{id:attendance}});
+  await prisma.appView.update({where:{id:attendance},data:{config:{...(view.config as Record<string,unknown>),repetitionPolicy:"MULTIPLE_WITH_WARNING"}}});
+  await prisma.entityRecord.createMany({data:[{id:id("event-one"),entityTypeId:id("events"),displayName:"Fictional event one"},{id:id("event-two"),entityTypeId:id("events"),displayName:"Fictional event two"}]});
+  for(const name of ["event-one","event-two"]){await prisma.entityValue.createMany({data:[{entityRecordId:id(name),entityFieldId:id("date"),dateValue:new Date("2026-11-24T00:00:00Z")},{entityRecordId:id(name),entityFieldId:id("status"),textValue:"ok"}]});await prisma.entityRelation.create({data:{sourceRecordId:id(name),sourceFieldId:id("subject"),targetRecordId:id("person")}});}
+  const before=JSON.stringify(await prisma.entityRecord.findMany({where:{entityTypeId:id("events")},include:{values:true,outgoingRelations:true},orderBy:{id:"asc"}}));
+  const response=await getAttendanceWorkflowDay({contractId:id("contract"),appViewId:attendance,userId:id("user"),date:"2026-11-24",personRecordId:id("person")});expect(response.ok).toBe(true);if(!response.ok)throw Error("Read rejected");
+  const data=JSON.parse(JSON.stringify(response.data)) as {items:{person:{presentation:unknown}}[];dailyRecords:{person:{id:string;presentation:unknown};attendance:{recordId:string}}[]};
+  expect(data.dailyRecords).toHaveLength(2);expect(data.dailyRecords.map(x=>x.attendance.recordId).sort()).toEqual([id("event-one"),id("event-two")].sort());
+  for(const row of data.dailyRecords){expect(row.person.id).toBe(id("person"));expect(row.person.presentation).toEqual(data.items[0].person.presentation);expect(JSON.stringify(row.person.presentation)).toContain("Nombre sintético");}
+  expect(JSON.stringify(await prisma.entityRecord.findMany({where:{entityTypeId:id("events")},include:{values:true,outgoingRelations:true},orderBy:{id:"asc"}}))).toBe(before);
+ });
+
 });
