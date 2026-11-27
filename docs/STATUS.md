@@ -1,3 +1,10 @@
+# Función de PANEL — local, sin publicar — 2026-11-26
+
+Selector opcional Operativo/Análisis/sin clasificar; JSON purpose preservado por editor
+anterior que omite el control. API/revisión lo conservan; sin migración ni actualización
+productiva. REPORT TABLE/MATRIX son análisis por decisión del Client, sin nueva propiedad.
+Contrato y rollback: [CONSULTATION_PURPOSE.md](CONSULTATION_PURPOSE.md).
+
 # Current Status
 
 ## Excel Validation Loading Closure 2026-09-30

@@ -503,6 +503,8 @@ export function AppViewForm({
   const [panelLayoutDistribution, setPanelLayoutDistribution] = useState<PanelLayoutDistribution>(
     initialPanelConfig?.layout.distribution ?? (initialValues?.config.type === "PANEL" ? "MANUAL" : "AUTO"),
   );
+  const [consultationPurpose, setConsultationPurpose] = useState(valueFromState(state, "purpose",
+    initialValues?.config && "purpose" in initialValues.config ? initialValues.config.purpose ?? "" : "") as "" | "OPERATIONAL" | "ANALYSIS");
   const [panelNotice, setPanelNotice] = useState("");
   const [activePanelSection, setActivePanelSection] = useState<PanelEditorSectionId>(
     firstPanelErrorSection(state.fieldErrors) ?? "datos-generales",
@@ -524,6 +526,7 @@ export function AppViewForm({
     distribution: panelLayoutDistribution,
     rowHeight: panelLayoutRowHeight,
   });
+  panelConfig.purpose = consultationPurpose || undefined;
   const normalizedInitialPanelConfig = initialValues?.config.type === "PANEL"
     ? buildPanelConfig({
         baseConfig: initialValues.config,
@@ -716,6 +719,18 @@ export function AppViewForm({
       }} ref={formRef}>
       <input name="saveRequestId" type="hidden" defaultValue="" />
       <ActionErrorSummary state={state} />
+      {type === "PANEL" ? <fieldset className="space-y-2 rounded border p-3">
+        <label htmlFor="consultation-purpose" className="text-sm font-medium">Función de la experiencia</label>
+        <select id="consultation-purpose" name="purpose" value={consultationPurpose}
+          onChange={event => setConsultationPurpose(event.target.value as typeof consultationPurpose)}
+          className="w-full rounded border border-input p-2">
+          <option value="">Sin clasificar: conservar comportamiento actual</option>
+          <option value="OPERATIONAL">Operativo: conservar consulta offline preparada</option>
+          <option value="ANALYSIS">Análisis: sólo con conexión y respuesta válida de Core</option>
+        </select>
+        <p className="text-sm text-muted-foreground">Clasifica por el uso de esta experiencia. Un PANEL necesario para decidir un registro puede seguir siendo operativo. No se borran copias ni operaciones pendientes.</p>
+        <FieldError errors={state.fieldErrors?.purpose} />
+      </fieldset> : null}
       {type === "PANEL" ? (
         <PanelEditorTopBar
           active={active}

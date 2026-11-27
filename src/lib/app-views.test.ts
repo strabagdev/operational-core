@@ -3299,3 +3299,17 @@ describe("configurable transition notice through the normal editor",()=>{
  });
  it("rejects malformed form JSON before saving",()=>expect(()=>getAppViewInput(formData({transitionNotice:"{"}))).toThrow("aviso de transición"));
 });
+
+describe("explicit consultation function",()=>{
+ it.each([undefined,"OPERATIONAL","ANALYSIS"])("preserves optional function %s in PANEL parsing",purpose=>{
+  const panel=parseAppViewConfig({type:"PANEL",config:{...recordsPanelConfig(),...(purpose?{purpose}:{})}}as never);expect((panel as PanelConfig).purpose).toBe(purpose);
+
+ });
+ it("rejects an invalid function without silently defaulting to operational",()=>{expect(()=>parseAppViewConfig({type:"PANEL",config:{...recordsPanelConfig(),purpose:"UNKNOWN"}}as never)).toThrow();});
+ it("creates an explicitly classified PANEL and preserves it when a legacy editor omits the control",async()=>{
+  entityTypeFindFirst.mockResolvedValue(panelEntityType()as never);
+  const form=formData({type:"PANEL",panelConfig:JSON.stringify(recordsPanelConfig()),purpose:"ANALYSIS"});const classified=getAppViewInput(form);await createAppView("contract_1","user_1",classified);expect(appViewCreate.mock.calls.at(-1)?.[0].data.config).toMatchObject({purpose:"ANALYSIS"});
+  appViewFindFirst.mockResolvedValue({id:"view_1",contractId:"contract_1",type:"PANEL",config:{...recordsPanelConfig(),purpose:"ANALYSIS"},active:true}as never);
+  await updateAppView("contract_1","view_1","user_1",panelInput(recordsPanelConfig()));expect(appViewUpdate.mock.calls.at(-1)?.[0].data.config).toMatchObject({purpose:"ANALYSIS"});
+ });
+});

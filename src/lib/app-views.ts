@@ -69,7 +69,9 @@ export type AppViewConfig =
   | { type: "DASHBOARD"; entityTypeIds: string[] }
   | PanelConfig;
 
+export type ConsultationPurpose = "OPERATIONAL" | "ANALYSIS";
 export type PanelConfig = {
+  purpose?: ConsultationPurpose;
   transitionNotice?: TransitionNotice;
   type: "PANEL";
   schemaVersion: 1;
@@ -442,6 +444,8 @@ export function getAppViewInput(formData: FormData) {
       type: formData.get("type"),
     }),
     rawConfig: {
+      purposeSpecified: formData.has("purpose"),
+      purpose: formData.get("purpose") || undefined,
       transitionNoticeSpecified: formData.has("transitionNotice"),
       transitionNotice: transitionNoticeFromForm(formData),
       repetitionPolicy: formData.get("repetitionPolicy") || undefined,
@@ -646,6 +650,7 @@ export async function updateAppView(
   const config = await validateAppViewConfig({
     contractId: authorized.contract.id,
     rawConfig: { ...input.rawConfig,
+      ...(!input.rawConfig.purposeSpecified && input.common.type === "PANEL" ? { purpose: (authorized.appView.config as { purpose?: ConsultationPurpose })?.purpose } : {}),
       ...(!input.rawConfig.transitionNoticeSpecified ? { transitionNotice:(authorized.appView.config as {transitionNotice?:TransitionNotice})?.transitionNotice } : {}),
       ...(input.common.type === "WORKFLOW" ? {
       ...(!input.rawConfig.operationalCalendarSpecified ? { operationalCalendar:(authorized.appView.config as {operationalCalendar?:OperationalCalendar})?.operationalCalendar } : {}),
@@ -1339,6 +1344,7 @@ const recordsConfigInputSchema = z.object({
   entityTypeId: z.string().trim().min(1, "Selecciona una entidad."),
 });
 
+const consultationPurposeInputSchema = z.enum(["OPERATIONAL", "ANALYSIS"]).optional();
 const reportCommonConfigInputSchema = z.object({
   timeFilter: z.object({
     mode: z.enum(["RANGE", "MONTH"]),
@@ -1762,6 +1768,7 @@ const panelModuleSchema = z.object({
   }).strict(),
 }).strict();
 const panelConfigInputSchema = z.object({
+  purpose: consultationPurposeInputSchema,
   transitionNotice: transitionNoticeInputSchema,
   schemaVersion: z.literal(1),
   layout: z.object({
@@ -1884,6 +1891,10 @@ function parsePanelConfigInput(rawConfig: unknown) {
       if (isRecord(panel) && Object.hasOwn(rawConfig, "transitionNotice")) {
         delete panel.transitionNotice;
         if (rawConfig.transitionNotice !== undefined) panel.transitionNotice = rawConfig.transitionNotice;
+      }
+      if (isRecord(panel) && Object.hasOwn(rawConfig, "purpose")) {
+        delete panel.purpose;
+        if (rawConfig.purpose !== undefined) panel.purpose = rawConfig.purpose;
       }
       return parsePanelConfigObject(panel);
     } catch (error) {

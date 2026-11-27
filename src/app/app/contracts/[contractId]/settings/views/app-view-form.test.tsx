@@ -2294,3 +2294,8 @@ it("renders notice controls through the normal form with UTC and a single hidden
  expect(html.match(/name="transitionNotice"/g)).toHaveLength(1);expect(html).toContain("Texto configurable");expect(html).toContain("Vigente desde (UTC)");expect(html).toContain("Vigente hasta (UTC)");
  expect(renderToStaticMarkup(<TransitionNoticeEditor value=""/>)).not.toContain("datetime-local");
 });
+
+it("offers an explicit consultation function without classifying operational panels by their contents",()=>{
+ const html=renderToStaticMarkup(<AppViewForm action={noopAction} entityTypes={entityTypes} submitLabel="Guardar" initialValues={{name:"Synthetic",slug:"synthetic",active:true,icon:null,sortOrder:0,type:"PANEL",config:{type:"PANEL",...panelFixtureConfig(),purpose:"ANALYSIS"}as PanelConfig}}/>);
+ expect(html).toContain('name="purpose"');expect(html).toContain('value="ANALYSIS" selected=""');expect(html).toContain("Operativo: conservar consulta offline preparada");expect(html).toContain("Sin clasificar: conservar comportamiento actual");
+});
