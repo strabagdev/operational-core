@@ -1,8 +1,9 @@
+import { sortableRecordFieldTypes, validateEntityRecordListConfig } from "./entity-record-list-config";
 import { formatPresentationDateTime } from "./presentation-time-zone";
 import { protectCaptureValues } from "./capture-time";
 import { assertGenericEntityWritesAllowed, assertRecordDeletionAllowed, assertRelationMutationAllowed } from "./workflow-write-policy";
 import { formatConfiguredDecimal } from "./decimal-precision";
-import { Prisma, type EntityField, type EntityFieldType } from "@prisma/client";
+import { Prisma, type EntityField } from "@prisma/client";
 
 import {
   buildRelationChanges,
@@ -20,6 +21,7 @@ import {
   getPrimaryDisplayField,
   getRecordDisplayName,
   getRecordListFields,
+  getRecordListSortFields,
   isEmptySerializedValue,
   normalizeRawFieldValue,
   parseFieldConfig,
@@ -230,6 +232,7 @@ export async function getEntityRecords({
     listFields,
     sortKey: sort?.key,
     direction: sort?.direction,
+    defaultConfig: authorized.entityType.recordListConfig,
   });
   const recordWhere = buildEntityRecordSearchWhere({
     entityTypeId: authorized.entityType.id,
@@ -274,6 +277,11 @@ export async function getEntityRecords({
       key: resolvedSort.key,
       direction: resolvedSort.direction,
     } : null,
+    listOrder: {
+      source: resolvedSort.explicit ? "USER" as const : resolvedSort.criteria ? "SHARED_DEFAULT" as const : "LEGACY" as const,
+      criteria: resolvedSort.criteria?.map(item => ({ fieldId: item.field.id, label: item.field.name, direction: item.direction })),
+      issue: resolvedSort.issue ?? (sort?.key && !resolvedSort.explicit ? "El orden temporal solicitado ya no está disponible; se aplicó el predeterminado." : undefined),
+    },
     records,
   };
 }
@@ -317,34 +325,22 @@ function entityRecordListInclude(neededValueFieldIds: string[]) {
 type ResolvedEntityRecordSort = EntityRecordSort & {
   explicit: boolean;
   field?: FieldWithOptions;
+  criteria?: Array<{ field: FieldWithOptions; direction: EntityRecordSortDirection }>;
+  issue?: string;
 };
-
-const sortableFieldTypes = new Set<EntityFieldType>([
-  "TEXT",
-  "TEXTAREA",
-  "EMAIL",
-  "PHONE",
-  "URL",
-  "INTEGER",
-  "DECIMAL",
-  "MONEY",
-  "DATE",
-  "DATETIME",
-  "TIME",
-  "BOOLEAN",
-  "SELECT",
-]);
 
 export function resolveEntityRecordSort({
   fields,
   listFields,
   sortKey,
   direction,
+  defaultConfig,
 }: {
   fields: FieldWithOptions[];
   listFields?: FieldWithOptions[];
   sortKey?: string;
   direction?: string;
+  defaultConfig?: unknown;
 }): ResolvedEntityRecordSort {
   const normalizedDirection: EntityRecordSortDirection =
     direction === "asc" || direction === "desc" ? direction : "desc";
@@ -359,9 +355,9 @@ export function resolveEntityRecordSort({
 
   if (sortKey?.startsWith("field:")) {
     const fieldId = sortKey.slice("field:".length);
-    const visibleSortableFields = getSortableFieldCandidates(fields, listFields);
+    const visibleSortableFields = getRecordListSortFields(fields, listFields);
     const field = visibleSortableFields.find(
-      (item) => item.id === fieldId && sortableFieldTypes.has(item.type),
+      (item) => item.id === fieldId && sortableRecordFieldTypes.has(item.type) && !item.multiple,
     );
 
     if (field) {
@@ -374,11 +370,23 @@ export function resolveEntityRecordSort({
     }
   }
 
-  return {
-    key: "createdAt",
-    direction: "desc",
-    explicit: false,
-  };
+  if (defaultConfig != null) {
+    try {
+      const candidates = getRecordListSortFields(fields, listFields);
+      const config = validateEntityRecordListConfig(defaultConfig, candidates);
+      if (config) {
+        const criteria = config.sort.map(item => ({
+          field: candidates.find(field => field.id === item.fieldId)!, direction: item.direction,
+        }));
+        return { key: `field:${criteria[0].field.id}`, direction: criteria[0].direction,
+          explicit: false, field: criteria[0].field, criteria };
+      }
+    } catch {
+      return { key: "createdAt", direction: "desc", explicit: false,
+        issue: "El orden predeterminado no está disponible: revisa sus campos en la configuración de la entidad. Se muestra creación descendente." };
+    }
+  }
+  return { key: "createdAt", direction: "desc", explicit: false };
 }
 
 export function resolvePrimaryDisplaySortKey({
@@ -405,26 +413,6 @@ export function resolvePrimaryDisplaySortKey({
   return primarySort.explicit ? primarySort.key : "displayName";
 }
 
-function getConfiguredPrimaryField(fields: FieldWithOptions[]) {
-  return orderEntityFields(fields).find(
-    (field) => parseFieldConfig(field.config).display.primary === true,
-  );
-}
-
-function getSortableFieldCandidates(
-  fields: FieldWithOptions[],
-  listFields?: FieldWithOptions[],
-) {
-  const candidates = listFields ? [...listFields] : getRecordListFields(fields);
-  const configuredPrimary = getConfiguredPrimaryField(fields);
-
-  if (configuredPrimary && !candidates.some((field) => field.id === configuredPrimary.id)) {
-    candidates.push(configuredPrimary);
-  }
-
-  return candidates;
-}
-
 export async function getEntityRecordIdsForSort({
   entityTypeId,
   fields,
@@ -432,10 +420,12 @@ export async function getEntityRecordIdsForSort({
   query,
   requiredValueFieldId,
   sort,
+  defaultConfig,
 }: {
   entityTypeId: string;
   fields: FieldWithOptions[];
   listFields?: FieldWithOptions[];
+  defaultConfig?: unknown;
   query?: string;
   requiredValueFieldId?: string;
   sort?: {
@@ -448,6 +438,7 @@ export async function getEntityRecordIdsForSort({
     listFields,
     sortKey: sort?.key,
     direction: sort?.direction,
+    defaultConfig,
   });
 
   if (resolvedSort.field) {
@@ -460,6 +451,7 @@ export async function getEntityRecordIdsForSort({
         requiredValueFieldId,
         skip: 0,
         direction: resolvedSort.direction,
+        criteria: resolvedSort.criteria,
       }),
       sort: resolvedSort,
     };
@@ -519,6 +511,7 @@ async function findRecordsSortedByField({
     requiredValueFieldId,
     skip,
     direction: sort.direction,
+    criteria: sort.criteria,
   });
 
   if (ids.length === 0) {
@@ -540,65 +533,45 @@ async function findRecordsSortedByField({
 }
 
 async function getSortedRecordIdsByField({
-  entityTypeId,
-  fields,
-  field,
-  pageSize,
-  query,
-  requiredValueFieldId,
-  skip,
-  direction,
+  entityTypeId, fields, field, pageSize, query, requiredValueFieldId, skip, direction, criteria,
 }: {
-  entityTypeId: string;
-  fields: FieldWithOptions[];
-  field: FieldWithOptions;
-  pageSize?: number;
-  query?: string;
-  requiredValueFieldId?: string;
-  skip: number;
+  entityTypeId: string; fields: FieldWithOptions[]; field: FieldWithOptions;
+  pageSize?: number; query?: string; requiredValueFieldId?: string; skip: number;
   direction: EntityRecordSortDirection;
+  criteria?: Array<{ field: FieldWithOptions; direction: EntityRecordSortDirection }>;
 }) {
-  const valueExpression = sortableFieldValueExpression(field);
-  const directionSql = direction === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  const limitSql = pageSize === undefined ? Prisma.empty : Prisma.sql`LIMIT ${pageSize}`;
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>(
-    Prisma.sql`
-      SELECT r."id"
-      FROM "EntityRecord" r
-      LEFT JOIN "EntityValue" v
-        ON v."entityRecordId" = r."id"
-        AND v."entityFieldId" = ${field.id}
-      WHERE r."entityTypeId" = ${entityTypeId}
-      ${entityRecordSearchSql({ entityTypeId, fields, query })}
-      ${entityRecordFieldHasValueSql(requiredValueFieldId)}
-      ORDER BY
-        (${valueExpression} IS NULL) ASC,
-        ${valueExpression} ${directionSql},
-        r."displayName" ASC,
-        r."id" ASC
-      OFFSET ${skip}
-      ${limitSql}
-    `,
-  );
-
-  return rows.map((row) => row.id);
+  const entries = criteria ?? [{ field, direction }];
+  const aliases = entries.map((_, index) => Prisma.raw(criteria ? `"sort_value_${index}"` : "v"));
+  const joins = entries.map((entry, index) => Prisma.sql`LEFT JOIN "EntityValue" ${aliases[index]}
+    ON ${aliases[index]}."entityRecordId"=r."id" AND ${aliases[index]}."entityFieldId"=${entry.field.id}`);
+  const order = entries.flatMap((entry, index) => {
+    const value = sortableFieldValueExpression(entry.field, aliases[index]);
+    return [Prisma.sql`(${value} IS NULL) ASC`, Prisma.sql`${value} ${entry.direction === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`}`];
+  });
+  // Keep the old single-field tie behavior; shared defaults use only the advertised criteria + ID.
+  if (!criteria) order.push(Prisma.sql`r."displayName" ASC`);
+  order.push(Prisma.sql`r."id" ASC`);
+  const limit = pageSize === undefined ? Prisma.empty : Prisma.sql`LIMIT ${pageSize}`;
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT r."id" FROM "EntityRecord" r ${Prisma.join(joins, " ")}
+    WHERE r."entityTypeId"=${entityTypeId}
+    ${entityRecordSearchSql({ entityTypeId, fields, query })}
+    ${entityRecordFieldHasValueSql(requiredValueFieldId)}
+    ORDER BY ${Prisma.join(order, ", ")} OFFSET ${skip} ${limit}
+  `);
+  return rows.map(row => row.id);
 }
 
-function sortableFieldValueExpression(field: FieldWithOptions) {
-  if (field.type === "INTEGER") return Prisma.sql`v."integerValue"`;
-  if (field.type === "DECIMAL" || field.type === "MONEY") return Prisma.sql`v."decimalValue"`;
-  if (field.type === "DATE" || field.type === "DATETIME") return Prisma.sql`v."dateValue"`;
-  if (field.type === "BOOLEAN") return Prisma.sql`v."booleanValue"`;
-
+function sortableFieldValueExpression(field: FieldWithOptions, alias: Prisma.Sql) {
+  if (field.type === "INTEGER") return Prisma.sql`${alias}."integerValue"`;
+  if (field.type === "DECIMAL" || field.type === "MONEY") return Prisma.sql`${alias}."decimalValue"`;
+  if (field.type === "DATE" || field.type === "DATETIME") return Prisma.sql`${alias}."dateValue"`;
+  if (field.type === "BOOLEAN") return Prisma.sql`${alias}."booleanValue"`;
   if (field.type === "SELECT" && field.options.length > 0) {
-    const cases = field.options.map(
-      (option) => Prisma.sql`WHEN v."textValue" = ${option.value} THEN ${option.label}`,
-    );
-
-    return Prisma.sql`CASE ${Prisma.join(cases, " ")} ELSE v."textValue" END`;
+    const cases = field.options.map(option => Prisma.sql`WHEN ${alias}."textValue"=${option.value} THEN ${option.label}`);
+    return Prisma.sql`CASE ${Prisma.join(cases, " ")} ELSE ${alias}."textValue" END`;
   }
-
-  return Prisma.sql`v."textValue"`;
+  return Prisma.sql`${alias}."textValue"`;
 }
 
 function entityRecordSearchSql({

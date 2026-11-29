@@ -243,6 +243,14 @@ export function getRecordListFields<T extends DisplayField>(fields: T[]) {
   return orderEntityFields(fieldsToShow);
 }
 
+/** The web list and its editor share visible fields plus the configured primary. */
+export function getRecordListSortFields<T extends DisplayField>(fields: T[], listFields?: T[]) {
+  const candidates = listFields ? [...listFields] : getRecordListFields(fields);
+  const primary = orderEntityFields(fields).find(field => parseFieldConfig(field.config).display.primary === true);
+  if (primary && !candidates.some(field => field.id === primary.id)) candidates.push(primary);
+  return candidates;
+}
+
 export function getRecordDisplayName(fields: DisplayField[], values: SerializedFieldValue[]) {
   return getRecordDisplayNameWithRelations({ fields, relations: [], values });
 }

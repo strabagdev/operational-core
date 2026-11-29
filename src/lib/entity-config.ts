@@ -1,4 +1,5 @@
 import {protectCaptureFieldDefinition,captureTimeFieldIds} from "./capture-time";
+import { validateEntityRecordListConfig } from "./entity-record-list-config";
 import { assertRelationFieldEdit } from "./relation-cardinality-write";
 import { assertGenericEntityWritesAllowed } from "./workflow-write-policy";
 import { fieldSearchComparison, parseSearchComparison, type SearchComparison } from "./search-comparison";
@@ -10,6 +11,7 @@ import {
   buildMergedFieldConfig,
   buildMergedFieldDisplayConfig,
   getRecordDisplayNameWithRelations,
+  getRecordListSortFields,
   parseFieldConfig,
   type DisplayField,
   type FieldDisplayConfig,
@@ -627,6 +629,21 @@ export async function setEntityTypeActive(
   return prisma.entityType.update({
     where: { id: authorized.entityType.id },
     data: { isActive },
+  });
+}
+
+/** Shared web-list preferences only; no record, field or workflow mutation. */
+export async function updateEntityRecordListConfig(
+  contractId: string, entityTypeId: string, userId: string, value: unknown,
+) {
+  const authorized = await getAuthorizedEntityType(contractId, entityTypeId, userId);
+  if (!authorized) return null;
+  const activeFields = authorized.entityType.fields.filter(field => field.isActive);
+  const candidates = getRecordListSortFields(activeFields);
+  const config = validateEntityRecordListConfig(value, candidates);
+  return prisma.entityType.update({
+    where: { id: authorized.entityType.id, contractId: authorized.contract.id },
+    data: { recordListConfig: config ?? Prisma.DbNull },
   });
 }
 

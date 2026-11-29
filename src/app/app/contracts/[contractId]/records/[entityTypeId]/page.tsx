@@ -176,6 +176,15 @@ export default async function EntityRecordsPage({
         </div>
       </OperationalPageHeader>
 
+      <div aria-label="Orden activo" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span>{data.listOrder?.source === "USER" ? "Orden temporal" : "Orden predeterminado"}: {data.listOrder?.source === "SHARED_DEFAULT"
+          ? `${data.listOrder.criteria?.map(item => `${item.label} ${item.direction.toUpperCase()}`).join(" → ")} → ID ASC. Nulos al final.`
+          : data.sort ? `${data.sort.key.startsWith("field:") ? fieldsById.get(data.sort.key.slice(6))?.name ?? "Campo" : data.sort.key === "updatedAt" ? "Actualización Core" : "Identificador"} ${data.sort.direction.toUpperCase()} → ${data.sort.key === "displayName" ? "" : "Identificador ASC → "}ID ASC. Nulos al final.`
+          : "Creación Core DESC → ID DESC."}</span>
+        {data.sort ? <Link className="underline" href={pageHref({ basePath, page: 1, pageSize: data.pagination.pageSize, query: q, sort: null })}>Volver al predeterminado</Link> : null}
+      </div>
+      {data.listOrder?.issue ? <ActionMessage variant="error">{data.listOrder.issue}</ActionMessage> : null}
+
       {error ? (
         <ActionMessage variant="error">{error}</ActionMessage>
       ) : null}

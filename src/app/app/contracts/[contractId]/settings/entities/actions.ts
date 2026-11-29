@@ -26,6 +26,7 @@ import {
   updateEntityField,
   updateEntityFieldWithOptions,
   updateEntityType,
+  updateEntityRecordListConfig,
   updateFieldOption,
   reorderEntityFields,
 } from "@/lib/entity-config";
@@ -112,6 +113,25 @@ export async function updateEntityTypeAction(
 
   revalidatePath(entityTypePath(contractId, entityTypeId));
   redirect(withMessage(entityTypePath(contractId, entityTypeId), "notice", "Tipo actualizado."));
+}
+
+export async function updateEntityRecordListConfigAction(
+  contractId: string, entityTypeId: string, formData: FormData,
+) {
+  const userId = await requireUserId();
+  const path = entityTypePath(contractId, entityTypeId);
+  let saved;
+  try {
+    const raw = formData.get("recordListConfig");
+    if (typeof raw !== "string") throw new Error("Falta el orden del listado.");
+    saved = await updateEntityRecordListConfig(contractId, entityTypeId, userId, JSON.parse(raw));
+  } catch (error) {
+    redirect(entityTypePath(contractId, entityTypeId, friendlyActionError(error)));
+  }
+  if (!saved) redirect(entitiesPath(contractId, "No tienes permiso para configurar esta entidad."));
+  revalidatePath(path);
+  revalidatePath(`/app/contracts/${contractId}/records/${entityTypeId}`);
+  redirect(withMessage(path, "notice", "Orden predeterminado guardado."));
 }
 
 export async function toggleEntityTypeAction(

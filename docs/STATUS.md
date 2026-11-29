@@ -7,6 +7,17 @@ Contrato y rollback: [CONSULTATION_PURPOSE.md](CONSULTATION_PURPOSE.md).
 
 # Current Status
 
+## Entity web list defaults — local, not published — 2026-11-28
+
+Published base d83c5310. The entity editor configures ordered field-ID criteria in
+optional `EntityType.recordListConfig`. The existing SQL sorter applies them before
+pagination with NULLS LAST and stable ID; URL overrides stay temporary and can be
+reset. Missing defaults preserve creation DESC/ID DESC. Invalidated fields explain
+the fallback without partial interpretation. Export shares the selection; other
+renderers/API queries and business writes are unchanged. One additive nullable
+JSONB migration is prepared locally, with no production configuration/data change.
+Contract, checks and rollback: [ENTITY_RECORD_LIST_ORDER.md](ENTITY_RECORD_LIST_ORDER.md).
+
 ## Excel Validation Loading Closure 2026-09-30
 
 - Demonstrated defect: the importer accepts `.xlsx` files up to 5 MB, while Next Server Actions used

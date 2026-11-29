@@ -1,0 +1,10 @@
+{
+  "entityTypeId": "cmw0mpqqo020brs0pdz6fo2ct",
+  "recordListConfig": {
+    "version": 1,
+    "sort": [
+      { "fieldId": "cmw0mv7g1020hrs0pceml5nmc", "direction": "desc" },
+      { "fieldId": "cmwre9l82000dn40p8vdmcoto", "direction": "desc" }
+    ]
+  }
+}

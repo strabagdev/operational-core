@@ -242,6 +242,7 @@ model EntityType {
   fields      EntityField[]
   records     EntityRecord[]
   scheduleConfig Json?
+  recordListConfig Json?
   stateUpdateIdentity StateUpdateIdentityDefinition?
   auditEvents AuditEvent[]
   createdAt   DateTime       @default(now())

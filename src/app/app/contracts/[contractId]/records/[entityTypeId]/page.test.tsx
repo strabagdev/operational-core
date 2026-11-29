@@ -167,6 +167,30 @@ function entityRecordsData() {
   };
 }
 
+describe("active shared versus temporary order", () => {
+  beforeEach(() => { vi.clearAllMocks(); authMock.mockResolvedValue({ user: { id: "user_1" } } as never); });
+  it("shows all shared criteria without encoding them as a temporary URL sort", async () => {
+    getEntityRecordsMock.mockResolvedValue({ ...entityRecordsData(), sort: null,
+      listOrder: { source: "SHARED_DEFAULT", criteria: [{ fieldId: "date_field", label: "Fecha", direction: "desc" }, { fieldId: "procedure_field", label: "Procedimiento", direction: "asc" }] },
+    } as never);
+    const html = renderToStaticMarkup(await EntityRecordsPage({ params: Promise.resolve({ contractId: "contract_1", entityTypeId: "versions" }), searchParams: Promise.resolve({ q: "manual", page: "2", pageSize: "50" }) }));
+    expect(html).toContain("Orden predeterminado"); expect(html).toContain("Fecha DESC → Procedimiento ASC → ID ASC");
+    expect(html).toContain("/app/contracts/contract_1/records/versions?q=manual&amp;page=3&amp;pageSize=50");
+    expect(html).not.toContain("Volver al predeterminado");
+  });
+  it("shows temporary order and resets only ordering/page, preserving query and page size", async () => {
+    getEntityRecordsMock.mockResolvedValue({ ...entityRecordsData(), listOrder: { source: "USER" } } as never);
+    const html = renderToStaticMarkup(await EntityRecordsPage({ params: Promise.resolve({ contractId: "contract_1", entityTypeId: "versions" }), searchParams: Promise.resolve({ q: "manual", page: "2", pageSize: "50", sort: "field:procedure_field", dir: "asc" }) }));
+    expect(html).toContain("Orden temporal");
+    expect(html).toContain('href="/app/contracts/contract_1/records/versions?q=manual&amp;pageSize=50">Volver al predeterminado');
+  });
+  it("explains an incompatible default without hiding records or using only its remaining criteria", async () => {
+    getEntityRecordsMock.mockResolvedValue({ ...entityRecordsData(), sort: null, listOrder: { source: "LEGACY", issue: "El orden predeterminado no está disponible" } } as never);
+    const html = renderToStaticMarkup(await EntityRecordsPage({ params: Promise.resolve({ contractId: "contract_1", entityTypeId: "versions" }), searchParams: Promise.resolve({}) }));
+    expect(html).toContain("El orden predeterminado no está disponible"); expect(html).toContain("Manual operativo largo"); expect(html).toContain("Creación Core DESC → ID DESC");
+  });
+});
+
 it("passes the authorized contract zone to the list formatter",async()=>{
  authMock.mockResolvedValue({user:{id:"user_1"}}as never);getEntityRecordsMock.mockResolvedValue({...entityRecordsData(),contract:{id:"contract_1",presentationTimeZone:"America/Santiago"}}as never);
  await EntityRecordsPage({params:Promise.resolve({contractId:"contract_1",entityTypeId:"versions"}),searchParams:Promise.resolve({})});expect(deserializeEntityValueMock).toHaveBeenCalledWith(expect.anything(),"America/Santiago");

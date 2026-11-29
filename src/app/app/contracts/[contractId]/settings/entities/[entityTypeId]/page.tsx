@@ -18,7 +18,8 @@ import {
   getFieldOptionUsage,
 } from "@/lib/entity-config";
 import { getEntityNatureLabel } from "@/lib/entity-nature";
-import { getRelationConfig, parseFieldConfig } from "@/lib/field-validation";
+import { getRelationConfig, parseFieldConfig, getRecordListSortFields } from "@/lib/field-validation";
+import { isSortableRecordField } from "@/lib/entity-record-list-config";
 import {
   buildFieldEditorHref,
   getFieldEditorMode,
@@ -40,11 +41,13 @@ import {
   toggleEntityFieldFromListAction,
   updateEntityFieldEditorAction,
   updateEntityTypeAction,
+  updateEntityRecordListConfigAction,
 } from "../actions";
 import { EntityTypeForm } from "../entity-type-form";
 import { FormError } from "../form-error";
 import { FieldEditorFormSheet } from "./field-editor-form";
 import { FieldListItem, type FieldWithUsage } from "./field-list-item";
+import { RecordListOrderForm } from "./record-list-order-form";
 
 export default async function EntityTypeDetailPage({
   params,
@@ -123,6 +126,8 @@ export default async function EntityTypeDetailPage({
     fields: entityType.fields,
     ...fieldFilters,
   });
+  const activeFields = entityType.fields.filter(field => field.isActive);
+  const listCandidates = getRecordListSortFields(activeFields);
 
   return (
     <div className="grid max-w-5xl gap-6">
@@ -165,6 +170,16 @@ export default async function EntityTypeDetailPage({
             initialValues={entityType}
             submitLabel="Guardar tipo"
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Orden predeterminado del listado</CardTitle></CardHeader>
+        <CardContent>
+          <RecordListOrderForm action={updateEntityRecordListConfigAction.bind(null, contractId, entityType.id)}
+            key={`${entityType.id}:${entityType.updatedAt.toISOString()}`}
+            fields={listCandidates.filter(isSortableRecordField).map(field => ({ id: field.id, name: field.name }))}
+            initialConfig={entityType.recordListConfig} />
         </CardContent>
       </Card>
 

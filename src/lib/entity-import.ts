@@ -261,6 +261,7 @@ export async function generateEntityExport({
     listFields: getRecordListFields(context.entityType.fields),
     query,
     sort,
+    defaultConfig: context.entityType.recordListConfig,
   });
   const records = await prisma.entityRecord.findMany({
     where: {
