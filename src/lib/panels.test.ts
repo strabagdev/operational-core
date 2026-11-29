@@ -55,6 +55,16 @@ beforeEach(() => {
 });
 
 describe("getApiPanel", () => {
+  it.each(["asc","desc"] as const)("applies every typed sort criterion before paging, nulls last, stable IDs (%s)",async direction=>{
+    const dataset={...panelConfig().datasets[0],sort:[{fieldId:"date_field",direction:"desc"},{fieldId:"revision_field",direction}],transformation:{type:"RECORDS",fieldIds:["date_field","revision_field"],pagination:{pageSize:2}}};
+    appViewFindFirst.mockResolvedValue({...panelConfig(),id:"panel_1",name:"Panel",slug:"p",type:"PANEL",config:panelConfig({datasets:[dataset]})} as never);
+    const missing={...panelRecord("null"),values:panelRecord("null").values.filter(v=>v.entityFieldId!=="revision_field")};
+    const rows=[missing,panelRecord("b","2026-09-05",-2),panelRecord("a","2026-09-05",-2),panelRecord("positive","2026-09-05",10),panelRecord("old","2026-09-04",20)];
+    entityRecordFindMany.mockResolvedValue(rows as never);
+    const ids:string[]=[];for(const page of [1,2,3]){const result=await getApiPanel({appViewId:"panel_1",contractId:"contract_1",userId:"user_1",query:{page:String(page)}});expect(result.ok).toBe(true);if(result.ok)ids.push(...result.data.datasets[0].rows.map(r=>r.id));}
+    expect(ids).toEqual(direction==="asc"?["a","b","positive","null","old"]:["positive","a","b","null","old"]);expect(new Set(ids).size).toBe(5);
+  });
+
   it.each([["RECORDS", false], ["RECORDS", true], ["LATEST_BY_RELATION", false],
     ["LATEST_BY_RELATION", true]] as const)(
     "projects multiple direct relations without multiplying %s rows (filtered: %s)",

@@ -2057,3 +2057,10 @@ configuración productiva. Activación captureTime sigue pendiente.
 conservados en el JSON/caché existente y mostrados en el sector único de comunicaciones.
 Sin cambios en negocio, calendario o pendientes. No activa Misceláneos ni certifica las
 comprobaciones operativas pendientes de sus dispositivos.
+
+## POST PANEL export
+
+Contrato, cuerpo, autorización, capacidad `range-v1`, snapshot y archivos completos:
+[PANEL_EXPORT.md](PANEL_EXPORT.md). Respuesta JSON privada/no-store; no se modifica
+el GET paginado ni se admite `complete` desde URL. Errores de volumen/configuración
+no autorizan fallback a una exportación parcial o una copia guardada.

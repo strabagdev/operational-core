@@ -13,6 +13,7 @@ const accept="application/json;opco-panel=1;features="+PANEL_FEATURES.join(".");
 const view=()=>({id:"p",type:"PANEL",name:"Configurable",slug:"configurable",icon:null,sortOrder:0,config:panelFixtureConfig(),configRevision:"r2"}) as unknown as SerializedApiAppView;
 beforeEach(()=>{vi.clearAllMocks();access.mockResolvedValue(true);app.mockResolvedValue({id:"p",name:"Configurable",slug:"configurable",type:"PANEL",config:panelFixtureConfig()});});
 describe("PANEL consumer compatibility",()=>{
+ it("requires range capability only for an explicitly temporal DATE filter",()=>{const config=parseAppViewConfig({type:"PANEL",config:panelFixtureConfig()});if(config.type!=="PANEL")throw Error();config.filters[0].temporal={modes:["DAY","PERIOD"],initialMode:"DAY"};expect(requiredPanelFeatures(config)).toContain("range-v1");expect(panelCompatibility(config,"r",PANEL_FEATURES.filter(f=>f!=="range-v1"))?.status).toBe("update-required");});
  it("requires the shared operational calendar only for a linked operational TODAY",()=>{
    const config=parseAppViewConfig({type:"PANEL",config:panelFixtureConfig()});if(config.type!=="PANEL")throw Error();
    config.filters[0].defaultValue={type:"OPERATIONAL_TODAY",calendarAppViewId:"owner"};
@@ -28,7 +29,7 @@ describe("PANEL consumer compatibility",()=>{
  });
  it("derives independent requirements and keeps legacy representations identical",()=>{
   const config=parseAppViewConfig({type:"PANEL",config:panelFixtureConfig()});if(config.type!=="PANEL")throw Error();
-  expect(requiredPanelFeatures(config)).toEqual(PANEL_FEATURES.filter(f=>f!=="capture-time-v1"&&f!=="operational-day-v1"));
+  expect(requiredPanelFeatures(config)).toEqual(["counts-v1","difference-v1","groups-v1","today-v1"]);
   expect(panelCompatibility(config,"r",["groups-v1"])).toMatchObject({status:"update-required",accepted:["groups-v1"]});
   config.filters.forEach(filter=>delete filter.defaultValue);config.datasets.forEach(dataset=>{delete dataset.groupBy;delete dataset.relationCounts;});
   expect(panelCompatibility(config,"r",[])).toBeUndefined();
@@ -37,7 +38,7 @@ describe("PANEL consumer compatibility",()=>{
   const original=view(),snapshot=JSON.stringify(original);const compatible={...original,id:"legacy",type:"RECORDS",config:{entityTypeId:"e"}}as SerializedApiAppView;
   const projected=projectPanelViewsForConsumer([compatible,original],[]);
   expect(projected[0]).toBe(compatible);expect(projected.map(view=>view.id)).toEqual(["legacy","p"]);
-  expect(projected[1]).toMatchObject({name:original.name,configRevision:"r2",panelCompatibility:{status:"update-required",required:PANEL_FEATURES.filter(f=>f!=="capture-time-v1"&&f!=="operational-day-v1"),accepted:[]}});
+  expect(projected[1]).toMatchObject({name:original.name,configRevision:"r2",panelCompatibility:{status:"update-required",required:["counts-v1","difference-v1","groups-v1","today-v1"],accepted:[]}});
   const parsed=parseAppViewConfig({type:"PANEL",config:projected[1].config});expect(parsed.type).toBe("PANEL");
   if(parsed.type!=="PANEL")throw Error();expect(parsed.filters).toEqual([]);expect(parsed.metrics).toEqual([]);expect(parsed.datasets[0].groupBy).toBeUndefined();expect(parsed.datasets[0].relationCounts).toBeUndefined();expect(parsed.modules[0].title).toBe("Actualización necesaria");
   expect(JSON.stringify(original)).toBe(snapshot);

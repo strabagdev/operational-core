@@ -1,3 +1,9 @@
+## PANEL — exportación online genérica — local, sin publicar — 2026-11-29
+
+Día/Período por DATE configurado, orden multi-criterio compartido y preview/Excel/PDF
+del mismo snapshot autorizado. Sin cambios productivos. Contrato, límites medidos
+y rollback en [PANEL_EXPORT.md](PANEL_EXPORT.md). C-14 y recepción diferida separados.
+
 # Función de PANEL — local, sin publicar — 2026-11-26
 
 Selector opcional Operativo/Análisis/sin clasificar; JSON purpose preservado por editor

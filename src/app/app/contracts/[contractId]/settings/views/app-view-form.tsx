@@ -108,9 +108,9 @@ type ReportVirtualFieldOption = {
 
 type PanelEditorDataset = DatasetDefinition;
 type PanelEditorFilter = PanelFilter & {
-  bindings?: Array<{ datasetId: string; fieldId: string; operator: "EQ" | "IN" }>;
+  bindings?: Array<{ datasetId: string; fieldId: string; operator: "EQ" | "IN" | "DATE_RANGE" }>;
   fieldId?: string;
-  operator?: "EQ" | "IN";
+  operator?: "EQ" | "IN" | "DATE_RANGE";
 };
 type PanelEditorModule = PanelModule;
 type PanelEditorMetric = PanelMetric;
@@ -505,6 +505,7 @@ export function AppViewForm({
   );
   const [consultationPurpose, setConsultationPurpose] = useState(valueFromState(state, "purpose",
     initialValues?.config && "purpose" in initialValues.config ? initialValues.config.purpose ?? "" : "") as "" | "OPERATIONAL" | "ANALYSIS");
+  const [panelReporting,setPanelReporting]=useState(initialPanelConfig?.reporting);
   const [panelNotice, setPanelNotice] = useState("");
   const [activePanelSection, setActivePanelSection] = useState<PanelEditorSectionId>(
     firstPanelErrorSection(state.fieldErrors) ?? "datos-generales",
@@ -527,6 +528,7 @@ export function AppViewForm({
     rowHeight: panelLayoutRowHeight,
   });
   panelConfig.purpose = consultationPurpose || undefined;
+  panelConfig.reporting=panelReporting;
   const normalizedInitialPanelConfig = initialValues?.config.type === "PANEL"
     ? buildPanelConfig({
         baseConfig: initialValues.config,
@@ -751,6 +753,16 @@ export function AppViewForm({
 
       {type !== "PANEL" ? generalSection : null}
 
+      {type==="PANEL" && activePanelSection==="datos-generales" ? <fieldset className="grid gap-3 rounded border p-3"><legend>Informe descargable online</legend>
+        <label><input type="checkbox" checked={Boolean(panelReporting?.enabled)} onChange={event=>setPanelReporting(event.target.checked?{enabled:true,formats:["XLSX","PDF"],timeFilterId:panelFilters.find(f=>f.temporal)?.id??"",moduleIds:panelModules.map(m=>m.id)}:undefined)}/> Habilitar Excel y PDF</label>
+        {panelReporting?<>
+          <SelectControl name="panelReportTimeFilter" label="Filtro temporal del informe" value={panelReporting.timeFilterId} options={[{label:"Seleccionar filtro DATE Día/Período",value:""},...panelFilters.filter(f=>f.temporal&&f.required).map(f=>({label:f.label??f.id,value:f.id}))]} onChange={timeFilterId=>setPanelReporting({...panelReporting,timeFilterId})}/>
+          <TextControl label="Zona IANA del corte (vacío: zona del contrato)" value={panelReporting.presentationTimeZone??""} onChange={zone=>setPanelReporting({...panelReporting,presentationTimeZone:zone||undefined})}/>
+          {(["XLSX","PDF"] as const).map(format=><label key={format}><input type="checkbox" checked={panelReporting.formats.includes(format)} onChange={e=>setPanelReporting({...panelReporting,formats:e.target.checked?[...panelReporting.formats,format]:panelReporting.formats.filter(f=>f!==format)})}/> {format}</label>)}
+          {panelModules.map(m=><label key={m.id}><input type="checkbox" checked={panelReporting.moduleIds.includes(m.id)} onChange={e=>setPanelReporting({...panelReporting,moduleIds:e.target.checked?[...panelReporting.moduleIds,m.id]:panelReporting.moduleIds.filter(id=>id!==m.id)})}/> {m.title??m.id}</label>)}
+          <p>Columnas, métricas, agrupaciones y orden provienen del PANEL. Los módulos sin filtro temporal conservan su alcance acumulado.</p>
+        </>:null}
+      </fieldset>:null}
       {type === "PANEL" ? (
         <PanelConfigFields
           appViews={appViews}
@@ -2735,6 +2747,7 @@ export function PanelFilterEditor({
         })}
       </div>
       {referenceField?.type === "DATE" ? <div className="grid gap-3 border-t border-border pt-3">
+        <label><input type="checkbox" checked={Boolean(filter.temporal)} onChange={event=>updateFilter({...filter,temporal:event.target.checked?{modes:["DAY","PERIOD"],initialMode:"DAY"}:undefined,bindings:bindings.map(b=>({...b,operator:event.target.checked?"DATE_RANGE":"EQ"}))})}/> Permitir Día / Período (extremos incluidos)</label>
         <SelectControl label="Valor inicial" name={`panelFilterInitial:${filter.id}`} value={filter.defaultValue?.type ?? ""}
           options={[{ label: "Sin valor predeterminado", value: "" }, { label: "Hoy", value: "TODAY" }, { label: "Día operativo actual (vinculado)", value: "OPERATIONAL_TODAY" }]}
           onChange={(value) => {
@@ -5200,7 +5213,7 @@ export function buildPanelConfig({
           ? datasets.map((item) => ({ datasetId: item.id, fieldId: filter.fieldId!, operator: filter.operator! }))
           : []);
         return bindings.filter((binding) => binding.datasetId === dataset.id).map((binding) => ({
-          type: "PANEL_FILTER", filterId: filter.id, fieldId: binding.fieldId, operator: binding.operator,
+          type: "PANEL_FILTER", filterId: filter.id, fieldId: binding.fieldId, operator: filter.temporal?"DATE_RANGE":binding.operator,
         }));
       })),
     })),

@@ -1,3 +1,5 @@
+import { PANEL_REPORT_LIMITS } from "./panel-report-model";
+import { panelDateRange, panelDateBounds } from "./panel-report-period";
 import { resolvePanelOperationalFilters, PanelOperationalCalendarError } from "./panel-operational-calendar";
 import { captureTimeFieldIds } from "./capture-time";
 import { panelCompatibility, PANEL_UPDATE_MESSAGE } from "./panel-consumer";
@@ -30,6 +32,8 @@ export type PanelQuery = {
   page?: string | null;
   pageSize?: string | null;
   search?: string | null;
+  /** Internal collector only; never parsed from request query parameters. */
+  complete?: { maxSourceRows: number; maxOutputRows: number };
 };
 
 type PanelField = {
@@ -157,6 +161,12 @@ export async function getApiPanel({
     return panelFilterValues;
   }
 
+  for(const binding of config.datasets.flatMap(d=>d.filters??[])) {
+    if(binding.type==="PANEL_FILTER" && binding.operator==="DATE_RANGE") {
+      try { const value=panelFilterValues.values[binding.filterId];if(value==null||value==="")continue;panelDateRange(value);const allowed=config.filters.find(f=>f.id===binding.filterId)?.temporal?.modes;if(!allowed?.includes(typeof value==="string"?"DAY":"PERIOD"))throw new Error("PANEL_RANGE_MODE"); }
+      catch { return {ok:false as const,response:badRequest("Selecciona un día o un período DATE válido, con ambos extremos incluidos.","PANEL_DATE_RANGE_INVALID")}; }
+    }
+  }
   const executedDataset = await executePanelDataset({
     config,
     contractId,
@@ -219,6 +229,7 @@ export async function getApiPanel({
       schemaVersion: config.schemaVersion,
       ...(compatibility ? { panelCompatibility: compatibility } : {}),
       configRevision: panelConfigRevision(config),
+      ...(config.reporting?.enabled?{reporting:{...config.reporting,limits:PANEL_REPORT_LIMITS}}:{}),
       calculatedAt,
       filters: config.filters,
       datasets: [executedDataset.data],
@@ -392,6 +403,7 @@ async function executePanelDataset({
     fieldsById.get(panelRelatedFieldId(selection.relationFieldId, selection.fieldId))!),
     ...panelCountFields(dataset).map(field => fieldsById.get(field.id)!)];
 
+  if(dataset.filters?.some(b=>b.type==="PANEL_FILTER"&&b.operator==="DATE_RANGE"&&fieldsById.get(b.fieldId)?.type!=="DATE"))return {ok:false as const,response:badRequest("El período requiere un campo DATE activo del dataset.","INVALID_PANEL_CONFIG")};
   const requiredFilterIds = config.filters
     .filter((filter) => filter.required && dataset.filters?.some((item) => item.type === "PANEL_FILTER" && item.filterId === filter.id))
     .map((filter) => filter.id);
@@ -422,6 +434,10 @@ async function executePanelDataset({
     ],
   };
 
+  if(query.complete) {
+    const sourceRows=await prisma.entityRecord.count({where:baseWhere});
+    if(sourceRows>query.complete.maxSourceRows) return {ok:false as const,response:badRequest(`El informe supera ${query.complete.maxSourceRows} filas fuente. Reduce el período o los filtros.`,"PANEL_REPORT_LIMIT")};
+  }
   const records = await prisma.entityRecord.findMany({
     include: panelRecordInclude(fieldIds),
     orderBy: [{ displayName: "asc" }, { id: "asc" }],
@@ -431,7 +447,7 @@ async function executePanelDataset({
   if (!enriched.ok) {
     return { ok: false as const, response: badRequest("La cardinalidad o el destino de una relación del panel no es válido.", "PANEL_RELATION_INVALID") };
   }
-  const counted = await enrichPanelRelationCounts(enriched.records, dataset, contractId, fieldsById);
+  const counted = await enrichPanelRelationCounts(enriched.records, dataset, contractId, fieldsById, query.complete?.maxSourceRows);
   if (!counted.ok) return counted;
   const filteredRecords = enriched.records.filter((record) => filterWhere.postFilters.every((filter) => {
     const field = fieldsById.get(filter.fieldId);
@@ -465,19 +481,20 @@ async function executePanelDataset({
     try { groups = groupPanelRecords(displayRecords, relation.id); }
     catch { return { ok: false as const, response: badRequest("Un registro tiene más de un destino para la relación de agrupación.", "PANEL_GROUP_RELATION_INVALID") }; }
   }
+  if(query.complete && displayRecords.length>query.complete.maxOutputRows) return {ok:false as const,response:badRequest(`El informe supera ${query.complete.maxOutputRows} filas. Reduce el período o los filtros.`,"PANEL_REPORT_LIMIT")};
   const total = groups ? groups.length : displayRecords.length;
-  const pagedGroups = groups?.slice((page - 1) * pageSize, page * pageSize);
+  const pagedGroups = query.complete ? groups : groups?.slice((page - 1) * pageSize, page * pageSize);
   const visibleIds = new Set(pagedGroups?.flatMap(group => group.recordIds));
   const pagedRecords = groups ? displayRecords.filter(record => visibleIds.has(record.id))
-    : displayRecords.slice((page - 1) * pageSize, page * pageSize);
+    : query.complete ? displayRecords : displayRecords.slice((page - 1) * pageSize, page * pageSize);
 
   return {
     ok: true as const,
     data: panelDatasetResponse({
       dataset,
       fields: datasetFields,
-      page,
-      pageSize,
+      page: query.complete ? 1 : page,
+      pageSize: query.complete ? Math.max(1,total) : pageSize,
       records: pagedRecords,
       total,
       ...(pagedGroups && dataset.groupBy ? { grouping: { ...dataset.groupBy, groups: pagedGroups, totalRecords: displayRecords.length } } : {}),
@@ -490,7 +507,7 @@ async function executePanelDataset({
   };
 }
 
-async function enrichPanelRelationCounts(records: PanelRecord[], dataset: DatasetDefinition, contractId: string, fieldsById: Map<string, PanelField>) {
+async function enrichPanelRelationCounts(records: PanelRecord[], dataset: DatasetDefinition, contractId: string, fieldsById: Map<string, PanelField>, maxSourceRows?:number) {
   for (const count of dataset.relationCounts ?? []) {
     const source = await prisma.entityType.findFirst({ where: { id: count.sourceEntityTypeId, contractId, isActive: true },
       include: { fields: { where: { isActive: true }, include: { options: true } } } });
@@ -505,6 +522,7 @@ async function enrichPanelRelationCounts(records: PanelRecord[], dataset: Datase
     const conditions = panelFiltersWhere({ filters: count.filters ?? [], fieldsById: sourceFields, includedPanelFilterIds: new Set(), panelFilterValues: {}, requiredFilterIds: [] });
     if (!conditions.ok) return conditions;
     const ids = new Set(records.map(record => record.id));
+    if(maxSourceRows && ids.size && await prisma.entityRecord.count({where:{entityTypeId:source.id,AND:conditions.conditions,outgoingRelations:{some:{sourceFieldId:relation!.id,targetRecordId:{in:[...ids]}}}}})>maxSourceRows)return {ok:false as const,response:badRequest(`El histórico supera ${maxSourceRows} filas fuente. Reduce el alcance del informe.`,"PANEL_REPORT_LIMIT")};
     const events = ids.size ? await prisma.entityRecord.findMany({
       where: { entityTypeId: source.id, AND: conditions.conditions, outgoingRelations: { some: { sourceFieldId: relation!.id, targetRecordId: { in: [...ids] } } } },
       include: { outgoingRelations: { where: { sourceFieldId: relation!.id }, select: { targetRecordId: true, targetRecord: { select: { entityTypeId: true } } } } },
@@ -581,7 +599,7 @@ function missingRequiredPanelFilter(config: PanelConfig, dataset: DatasetDefinit
 
 function panelDatasetFieldIds(dataset: DatasetDefinition) {
   const virtualIds = new Set((dataset.relatedFields ?? []).map((item) => panelRelatedFieldId(item.relationFieldId, item.fieldId)));
-  const filterFieldIds = (dataset.filters ?? []).map((filter) => filter.fieldId).filter((id) => !virtualIds.has(id));
+  const filterFieldIds = [...(dataset.filters??[]).map(f=>f.fieldId),...(dataset.sort??[]).map(f=>f.fieldId)].filter(id=>!virtualIds.has(id)&&!id.startsWith("count:")&&!id.startsWith("difference:"));
   const relationFieldIds = [...(dataset.relatedFields ?? []).map((field) => field.relationFieldId),
     ...(dataset.groupBy ? [dataset.groupBy.relationFieldId] : []),
     ...(dataset.relationCounts ?? []).flatMap(count => count.difference ? [count.difference.fieldId] : [])];
@@ -613,23 +631,22 @@ function transformPanelDatasetRecords({
   fieldsById: Map<string, PanelField>;
   records: PanelRecord[];
 }) {
-  if (dataset.transformation.type === "LATEST_BY_RELATION") {
-    return latestByRelationRecords({
-      orderFieldId: dataset.transformation.orderFieldId,
-      records,
-      relationFieldId: dataset.transformation.relationFieldId,
-    });
-  }
-
-  const sort = dataset.sort?.[0];
-
-  return sort
-    ? sortPanelRecords({
-        direction: sort.direction,
-        field: fieldsById.get(sort.fieldId),
-        records,
-      })
-    : records;
+  const selected = dataset.transformation.type === "LATEST_BY_RELATION" ? latestByRelationRecords({
+    orderFieldId:dataset.transformation.orderFieldId,records,relationFieldId:dataset.transformation.relationFieldId,
+  }) : records;
+  if(!dataset.sort?.length)return selected;
+  return [...selected].sort((a,b)=>{
+    for(const sort of dataset.sort??[]) {
+      const field=fieldsById.get(sort.fieldId);
+      if(!field)throw new Error("INVALID_PANEL_SORT_FIELD");
+      const av=panelSortableRecordValue(a,field),bv=panelSortableRecordValue(b,field);
+      if(av===null||bv===null){if(av!==bv)return av===null?1:-1;continue;}
+      const comparison=(field.type==="INTEGER"||field.type==="DECIMAL"||field.type==="MONEY")
+        ? new Prisma.Decimal(av).comparedTo(new Prisma.Decimal(bv)) : av.localeCompare(bv);
+      if(comparison)return sort.direction==="asc"?comparison:-comparison;
+    }
+    return a.id.localeCompare(b.id);
+  });
 }
 
 function panelRecordInclude(fieldIds: string[]) {
@@ -851,6 +868,9 @@ function panelRecordMatchesFilterValue({
     return true;
   }
 
+  if(filter.operator==="DATE_RANGE") {
+    const range=panelDateRange(value);return panelRecordComparableValues(record,field).some(v=>typeof v==="string"&&v>=range.from&&v<=range.to);
+  }
   const rawValues = filter.operator === "IN" && Array.isArray(value) ? value : [value];
   const storedValues = rawValues
     .map((item) => panelStoredFilterValue(field, item))
@@ -909,9 +929,10 @@ function panelFieldValueWhere({
   value,
 }: {
   field: PanelField;
-  operator: "EQ" | "IN";
+  operator: "EQ" | "IN" | "DATE_RANGE";
   value: unknown;
 }): Prisma.EntityRecordWhereInput {
+  if(operator==="DATE_RANGE"){if(field.type!=="DATE")throw new Error("INVALID_PANEL_RANGE_FIELD");return {values:{some:{entityFieldId:field.id,dateValue:panelDateBounds(value)}}};}
   const values = operator === "IN" && Array.isArray(value) ? value : [value];
 
   if (field.type === "RELATION") {
@@ -997,43 +1018,23 @@ function panelStoredValueWhere(field: PanelField, value: unknown) {
   return { textValue: value as string };
 }
 
-function sortPanelRecords({
-  direction,
-  field,
-  records,
-}: {
-  direction: "asc" | "desc";
-  field: PanelField | undefined;
-  records: PanelRecord[];
-}) {
-  if (!field) return records;
-  const multiplier = direction === "asc" ? 1 : -1;
-
-  return [...records].sort((left, right) => {
-    const comparison = panelSortableRecordValue(left, field).localeCompare(panelSortableRecordValue(right, field));
-
-    return comparison === 0 ? left.id.localeCompare(right.id) : comparison * multiplier;
-  });
-}
-
-function panelSortableRecordValue(record: PanelRecord, field: PanelField) {
+function panelSortableRecordValue(record: PanelRecord, field: PanelField): string | null {
+  if(field.computed){const value=record.computedValues?.[field.id];return value==null?null:String(value);}
+  if(field.related){const values=record.relatedValues?.[field.id];return values?.length?values.map(v=>v instanceof Date?v.toISOString():String(v)).join(" · "):null;}
   if (field.type === "RELATION") {
-    return record.outgoingRelations
-      .filter((relation) => relation.sourceFieldId === field.id)
-      .map((relation) => relation.targetRecord.displayName)
-      .join(" ");
+    const labels=record.outgoingRelations.filter(r=>r.sourceFieldId===field.id).map(r=>r.targetRecord.displayName);return labels.length?labels.join(" "):null;
   }
 
   const value = record.values.find((item) => item.entityFieldId === field.id);
 
-  if (!value) return "";
+  if (!value) return null;
   if (value.dateValue) return value.dateValue.toISOString();
-  if (value.integerValue !== null && value.integerValue !== undefined) return String(value.integerValue).padStart(20, "0");
-  if (value.decimalValue !== null && value.decimalValue !== undefined) return value.decimalValue.toString().padStart(20, "0");
+  if (value.integerValue !== null && value.integerValue !== undefined) return String(value.integerValue);
+  if (value.decimalValue !== null && value.decimalValue !== undefined) return value.decimalValue.toString();
   if (value.booleanValue !== null && value.booleanValue !== undefined) return value.booleanValue ? "1" : "0";
-  if (value.textValue) return value.textValue;
-
-  return "";
+  if (value.textValue!==null&&value.textValue!==undefined) return value.textValue;
+  if(value.jsonValue!=null)return JSON.stringify(value.jsonValue);
+  return null;
 }
 
 function panelFieldHasValueWhere(fieldId: string): Prisma.EntityRecordWhereInput {

@@ -70,7 +70,9 @@ export type AppViewConfig =
   | PanelConfig;
 
 export type ConsultationPurpose = "OPERATIONAL" | "ANALYSIS";
+export type PanelReporting = { enabled: boolean; formats: ("XLSX" | "PDF")[]; timeFilterId: string; presentationTimeZone?: string; moduleIds: string[] };
 export type PanelConfig = {
+  reporting?: PanelReporting;
   purpose?: ConsultationPurpose;
   transitionNotice?: TransitionNotice;
   type: "PANEL";
@@ -169,6 +171,7 @@ export type PanelMetric = {
 };
 
 export type PanelFilter = {
+  temporal?: { modes: ("DAY" | "PERIOD")[]; initialMode: "DAY" | "PERIOD" };
   id: string;
   label?: string;
   valueType: "TEXT" | "NUMBER" | "DATE" | "BOOLEAN" | "OPTION" | "RECORD";
@@ -188,7 +191,7 @@ export type FilterExpr =
       type: "PANEL_FILTER";
       filterId: string;
       fieldId: string;
-      operator: "EQ" | "IN";
+      operator: "EQ" | "IN" | "DATE_RANGE";
     };
 
 export type SortSpec = {
@@ -1538,12 +1541,14 @@ const panelDateDefaultSchema = z.union([z.object({
   timeZone: z.string().trim().min(1).refine(panelIanaTimeZoneSupported, "Selecciona una zona horaria IANA válida para Hoy."),
 }).strict(), z.object({ type:z.literal("OPERATIONAL_TODAY"),calendarAppViewId:z.string().trim().min(1) }).strict()]);
 const panelFilterSchema = z.object({
+  temporal: z.object({modes:z.array(z.enum(["DAY","PERIOD"])).min(1),initialMode:z.enum(["DAY","PERIOD"])}).strict().optional(),
   id: panelIdSchema,
   label: z.string().trim().min(1).optional(),
   valueType: z.enum(["TEXT", "NUMBER", "DATE", "BOOLEAN", "OPTION", "RECORD"]),
   required: z.boolean().optional(),
   defaultValue: panelDateDefaultSchema.optional(),
 }).strict().superRefine((filter, ctx) => {
+  if (filter.temporal && (filter.valueType !== "DATE" || !filter.temporal.modes.includes(filter.temporal.initialMode))) ctx.addIssue({code:"custom",path:["temporal"],message:"El período requiere DATE y un modo inicial permitido."});
   if (filter.defaultValue && filter.valueType !== "DATE") {
     ctx.addIssue({ code: "custom", path: ["defaultValue"], message: "Hoy sólo está disponible para filtros DATE." });
   }
@@ -1560,7 +1565,7 @@ const panelFilterExprSchema = z.discriminatedUnion("type", [
     type: z.literal("PANEL_FILTER"),
     filterId: z.string().trim().min(1),
     fieldId: z.string().trim().min(1),
-    operator: z.enum(["EQ", "IN"]),
+    operator: z.enum(["EQ", "IN", "DATE_RANGE"]),
   }).strict(),
 ]);
 const panelSortSchema = z.object({
@@ -1768,6 +1773,7 @@ const panelModuleSchema = z.object({
   }).strict(),
 }).strict();
 const panelConfigInputSchema = z.object({
+  reporting: z.object({enabled:z.boolean(),formats:z.array(z.enum(["XLSX","PDF"])).min(1).refine(v=>new Set(v).size===v.length,"No repitas formatos"),timeFilterId:panelIdSchema,presentationTimeZone:z.string().refine(panelIanaTimeZoneSupported,"Zona IANA inválida").optional(),moduleIds:z.array(panelIdSchema).min(1)}).strict().optional(),
   purpose: consultationPurposeInputSchema,
   transitionNotice: transitionNoticeInputSchema,
   schemaVersion: z.literal(1),
@@ -1790,6 +1796,17 @@ const panelConfigInputSchema = z.object({
   const datasetIds = new Set(config.datasets.map((dataset) => dataset.id));
   const metricIds = new Set(config.metrics.map((metric) => metric.id));
   const filterIds = new Set(config.filters.map((filter) => filter.id));
+  if (config.reporting) {
+    const reporting=config.reporting, temporal=config.filters.find(f=>f.id===reporting.timeFilterId);
+    if (!temporal?.temporal || temporal.valueType!=="DATE" || !temporal.required || !config.datasets.some(d=>d.filters?.some(b=>b.type==="PANEL_FILTER"&&b.filterId===temporal.id&&b.operator==="DATE_RANGE"))) ctx.addIssue({code:"custom",path:["reporting","timeFilterId"],message:"Selecciona un filtro DATE temporal requerido vinculado al dataset."});
+    if(new Set(reporting.moduleIds).size!==reporting.moduleIds.length || reporting.moduleIds.some(id=>!config.modules.some(m=>m.id===id))) ctx.addIssue({code:"custom",path:["reporting","moduleIds"],message:"Selecciona módulos existentes sin repetir."});
+  }
+  for(const [di,dataset] of config.datasets.entries()) for(const binding of dataset.filters??[]) {
+    if(binding.type!=="PANEL_FILTER")continue;
+    const f=config.filters.find(f=>f.id===binding.filterId);
+    if((binding.operator==="DATE_RANGE")!==Boolean(f?.temporal))ctx.addIssue({code:"custom",path:["datasets",di,"filters"],message:"El filtro temporal debe usar DATE_RANGE en todos sus enlaces."});
+  }
+
   for (const [index, metric] of config.metrics.entries()) {
     if (!datasetIds.has(metric.datasetId)) {
       ctx.addIssue({
@@ -2323,6 +2340,7 @@ async function validatePanelAppViewConfig({
           throw new AppViewConfigError("El dataset referencia un filtro de panel inexistente.", "filters");
         }
 
+        if (filter.operator === "DATE_RANGE" && field.type !== "DATE") throw new AppViewConfigError("El período requiere un campo DATE.","filters");
         if (panelFilter.defaultValue && field.type !== "DATE") {
           throw new AppViewConfigError("El valor inicial Hoy requiere un campo DATE, sin hora.", "filters");
         }

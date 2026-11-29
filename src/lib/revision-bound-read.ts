@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { panelReadRepresentation } from "./panel-consumer";
 import { requireApiContractAccess } from "./api-auth";
 import { apiError } from "./api-response";
@@ -65,16 +66,7 @@ export async function revisionBoundRead(request:Request, resource:RevisionReadRe
       if (!["entities","definition","views"].includes(resource.kind)) {
         // Normal writers reject these links, but historical/administrative SQL must not let
         // foreign label changes escape the vector of the authorized contract.
-        const [links]=await tx.$queryRaw<Array<{invalid:boolean}>>`
-          SELECT EXISTS (
-            SELECT 1 FROM "EntityRelation" link
-            JOIN "EntityRecord" source ON source.id=link."sourceRecordId"
-            JOIN "EntityType" source_type ON source_type.id=source."entityTypeId"
-            JOIN "EntityRecord" target ON target.id=link."targetRecordId"
-            JOIN "EntityType" target_type ON target_type.id=target."entityTypeId"
-            WHERE source_type."contractId"=${resource.contractId} AND target_type."contractId"<>${resource.contractId}
-          ) AS invalid`;
-        if (links.invalid) throw new RevisionReadError("READ_REVISION_DEPENDENCIES_UNAVAILABLE",503,"No se pudo acreditar el alcance de las relaciones.");
+        await assertReadRelationScope(tx,resource.contractId);
       }
       const selectionFingerprint=offlineManifestHash({resource,query:query.selection,effectiveContext});
       const revision=offlineManifestHash({manifestVectorRevision:manifest.readBindingVector.revision,selectionFingerprint,representationVersion:1});
@@ -92,4 +84,18 @@ export async function revisionBoundRead(request:Request, resource:RevisionReadRe
     // No unversioned fallback, partial certificate or automatic transaction retry.
     return apiError({code:"READ_REVISION_UNAVAILABLE",status:503,message:"No se pudo acreditar una lectura consistente. No se autoriza reutilizar datos.",headers});
   }
+}
+
+/** Shared by snapshot readers, including complete PANEL reports. */
+export async function assertReadRelationScope(tx:Prisma.TransactionClient,contractId:string) {
+        const [links]=await tx.$queryRaw<Array<{invalid:boolean}>>`
+          SELECT EXISTS (
+            SELECT 1 FROM "EntityRelation" link
+            JOIN "EntityRecord" source ON source.id=link."sourceRecordId"
+            JOIN "EntityType" source_type ON source_type.id=source."entityTypeId"
+            JOIN "EntityRecord" target ON target.id=link."targetRecordId"
+            JOIN "EntityType" target_type ON target_type.id=target."entityTypeId"
+            WHERE source_type."contractId"=${contractId} AND target_type."contractId"<>${contractId}
+          ) AS invalid`;
+        if (links.invalid) throw new RevisionReadError("READ_REVISION_DEPENDENCIES_UNAVAILABLE",503,"No se pudo acreditar el alcance de las relaciones.");
 }
