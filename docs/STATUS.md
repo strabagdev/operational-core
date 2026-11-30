@@ -1,3 +1,13 @@
+## Entity-list Excel: automatic capture — local, unpublished — 2026-11-29
+
+Base 2114f6ad. Export reads supported authorized fields independently of the import
+selection; automatic captures now appear in configured position, with Core's
+presentation zone and an exact UTC cell note. Existing columns, query and ordering
+remain unchanged. Import/templates/editor keep capture immutable; extra read-only
+columns reject the file before writes with a clear message. Contract and reimport
+behavior: [PCORE-010-basic-excel-import.md](PCORE-010-basic-excel-import.md).
+No PANEL, Client, schema, configuration or production data change; no commit/push/deploy.
+
 ## PANEL — informe compacto — local, sin publicar — 2026-11-29
 
 Base publicada 5dcd5750. Resumen y detalle sin portada independiente, paginación por

@@ -29,12 +29,13 @@ import {
 import { orderEntityFields } from "./entity-field-order";
 import { ENTITY_IMPORT_LIMITS } from "./entity-import-limits";
 import { prisma } from "./prisma";
+import { formatPresentationDateTime, resolvePresentationTimeZone } from "./presentation-time-zone";
 
 export { ENTITY_IMPORT_LIMITS } from "./entity-import-limits";
 export const RECORD_ID_HEADER = "__record_id";
 export const RELATION_IMPORT_EXPORT_SEPARATOR = " | ";
 
-export const importableFieldTypes = new Set<EntityFieldType>([
+const tabularFieldTypes: EntityFieldType[] = [
   "TEXT",
   "TEXTAREA",
   "EMAIL",
@@ -50,7 +51,9 @@ export const importableFieldTypes = new Set<EntityFieldType>([
   "SELECT",
   "MULTISELECT",
   "RELATION",
-]);
+];
+export const importableFieldTypes = new Set<EntityFieldType>(tabularFieldTypes);
+const exportableFieldTypes = new Set<EntityFieldType>(tabularFieldTypes);
 
 const structureErrorMessage =
   "La estructura del archivo no coincide con los campos actuales de esta entidad. Descarga una nueva plantilla e inténtalo nuevamente.";
@@ -188,13 +191,29 @@ export async function getEntityImportContext(
 }
 
 export function getImportableFields(fields: ImportField[]) {
-  const activeImportable = orderEntityFields(
-    fields.filter((field) => field.isActive && importableFieldTypes.has(field.type)),
+  return getTabularFields(fields, importableFieldTypes, "importables");
+}
+
+function getExportableFields(fields: ImportField[]) {
+  return getTabularFields(fields, exportableFieldTypes, "exportables");
+}
+
+function getTabularFields(fields: ImportField[], types: Set<EntityFieldType>, purpose: string) {
+  const selected = orderEntityFields(
+    fields.filter((field) => field.isActive && types.has(field.type)),
   );
+  assertNoDuplicateFieldNames(selected, purpose);
+  return selected;
+}
 
-  assertNoDuplicateFieldNames(activeImportable);
-
-  return activeImportable;
+async function getEntityExportContext(contractId: string, entityTypeId: string, userId: string) {
+  const authorized = await getAuthorizedRecordEntityType(contractId, entityTypeId, userId);
+  if (!authorized) return null;
+  return {
+    ...authorized,
+    exportableFields: getExportableFields(authorized.entityType.fields as ImportField[]),
+    automaticFieldIds: new Set(await captureTimeFieldIds(prisma, entityTypeId)),
+  };
 }
 
 export function assertEntityImportable(fields: ImportField[]) {
@@ -245,7 +264,7 @@ export async function generateEntityExport({
   query?: string;
   userId: string;
 }) {
-  const context = await getEntityImportContext(contractId, entityTypeId, userId);
+  const context = await getEntityExportContext(contractId, entityTypeId, userId);
 
   if (!context) {
     return null;
@@ -253,7 +272,8 @@ export async function generateEntityExport({
 
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet(toExcelSheetName(context.entityType.name));
-  const fields = context.importableFields;
+  const fields = context.exportableFields;
+  const presentationTimeZone = resolvePresentationTimeZone(context.contract.presentationTimeZone);
   const headers = [RECORD_ID_HEADER, ...fields.map((field) => field.name)];
   const orderedIds = await getEntityRecordIdsForSort({
     entityTypeId: context.entityType.id,
@@ -307,9 +327,15 @@ export async function generateEntityExport({
     to: { row: 1, column: headers.length },
   };
   worksheet.getRow(1).font = { bold: true };
+  fields.forEach((field, index) => {
+    if (context.automaticFieldIds.has(field.id)) {
+      worksheet.getRow(1).getCell(index + 2).note =
+        "Campo automático de sólo lectura. Para importar cambios utiliza la plantilla de la entidad; esta columna no es importable.";
+    }
+  });
 
   for (const record of records) {
-    worksheet.addRow([
+    const row = worksheet.addRow([
       record.id,
       ...fields.map((field) => {
         const value = record.values.find((item) => item.entityFieldId === field.id);
@@ -318,9 +344,17 @@ export async function generateEntityExport({
           .map((relation) => relation.targetRecord.displayName)
           .join(RELATION_IMPORT_EXPORT_SEPARATOR);
 
-        return field.type === "RELATION" ? relationValue : value ? exportEntityValue(field, value) : "";
+        return field.type === "RELATION" ? relationValue : value ? exportEntityValue(
+          field, value, context.automaticFieldIds.has(field.id) ? presentationTimeZone : undefined,
+        ) : "";
       }),
     ]);
+    fields.forEach((field, index) => {
+      if (field.type === "DATETIME" && context.automaticFieldIds.has(field.id)) {
+        const original = record.values.find(value => value.entityFieldId === field.id)?.dateValue;
+        if (original) row.getCell(index + 2).note = `Instante original UTC: ${original.toISOString()}`;
+      }
+    });
   }
 
   for (const [index, header] of headers.entries()) {
@@ -1122,7 +1156,7 @@ async function getRelationTargetsByDisplayName(
   return byDisplayName;
 }
 
-function assertNoDuplicateFieldNames(fields: ImportField[]) {
+function assertNoDuplicateFieldNames(fields: ImportField[], purpose = "importables") {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
 
@@ -1136,7 +1170,7 @@ function assertNoDuplicateFieldNames(fields: ImportField[]) {
 
   if (duplicates.size > 0) {
     throw new EntityImportUserError(
-      `Existen campos importables con nombres duplicados: ${Array.from(duplicates).join(", ")}.`,
+      `Existen campos ${purpose} con nombres duplicados: ${Array.from(duplicates).join(", ")}.`,
     );
   }
 }
@@ -1219,6 +1253,7 @@ function buildStructureErrorMessage(headers: string[], fields: ImportField[], wo
 
   if (extraHeaders.length > 0) {
     details.push(`Columnas extra: ${extraHeaders.join(", ")}.`);
+    details.push("Las columnas adicionales no son importables. Si proceden de una exportación, usa la plantilla de importación; los campos automáticos son de sólo lectura.");
   }
 
   const sameHeaderSet =
@@ -1487,6 +1522,7 @@ function optionLabelToValue(field: ImportField, label: string) {
 function exportEntityValue(
   field: ImportField,
   value: ExistingRecord["values"][number],
+  automaticTimeZone?: string,
 ) {
   if (field.type === "BOOLEAN" && value.booleanValue !== null) {
     return value.booleanValue ? "Verdadero" : "Falso";
@@ -1505,7 +1541,8 @@ function exportEntityValue(
   }
 
   if (field.type === "DATETIME" && value.dateValue) {
-    return value.dateValue.toISOString();
+    return automaticTimeZone === undefined ? value.dateValue.toISOString()
+      : formatPresentationDateTime(value.dateValue, automaticTimeZone);
   }
 
   if (field.type === "SELECT" && value.textValue) {

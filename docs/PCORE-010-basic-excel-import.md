@@ -180,3 +180,28 @@ Potential follow-ups:
 - error export;
 - background jobs for very large files;
 - template versioning.
+
+
+## Automatic capture in entity-list exports
+
+The list export has its own authorized read field selection. It includes supported active
+automatic capture fields in the configured field order; the import context still excludes
+them. Exporting a field grants no edit/import permission. Existing query, sorting and row
+selection are unchanged, as are all pre-existing column values and relation display names.
+This change does not affect PANEL reports.
+
+A newly included automatic DATETIME uses Core's existing DATETIME formatter and the
+contract's presentationTimeZone (UTC fallback), as the Core list does. It is not formatted
+using a fixed workflow zone. Its exact UTC instant, including milliseconds, is preserved in
+a cell note. A missing capture remains blank; DATE stays date-only, and server createdAt
+or receipt time never substitutes for capture. Ordinary, already-exported DATETIME fields
+retain their ISO export representation so this fix does not change previous columns.
+
+Automatic headers carry a read-only note. The export is a read document, not an import
+template: attempting to import it while that extra column is present rejects the entire
+file with the sheet/extra-column names, a request to use the import template and an
+explanation that automatic fields are read-only. No row is written, even when the capture
+cells are blank or changed. No automatic column is silently ignored. To update permitted
+fields, use the current import template and preserve __record_id for existing rows; the
+existing transaction excludes automatic fields from deletion and persistence and retains
+the capture/write guards. Generic creation restrictions remain unchanged.
