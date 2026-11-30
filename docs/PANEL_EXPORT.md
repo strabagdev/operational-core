@@ -45,3 +45,13 @@ Orden eventual: Core compatible → Client → configuración desde editor. Sin 
 ## Validación
 
 Ver informe externo del candidato para suite final, controles, integraciones reales, límites y archivos generados por la implementación. Los primeros bocetos sintéticos no se presentan como integración. No se accedió a perfiles/pendientes reales ni se modificaron configuraciones productivas.
+
+## Presentación compacta — candidato local
+
+El serializador conserva el DTO, IDs, orden, corte y métricas. Resumen y detalle fluyen sin portada ni salto obligatorio por tabla; indicadores del mismo alcance comparten una fila adaptable y su alcance se imprime una vez. Las filas se miden completas, mantienen letra de 9 pt y repiten encabezados al cambiar de página; si una fila no cabe, se rechaza explícitamente. El pie conserva paginado y alcance recibido al corte. Fechas y capturas usan datos tipados: un día se presenta una vez, un período como Desde/Hasta y la zona común se declara por sección. Las reglas técnicas de orden continúan internas.
+
+Excel conserva Resumen y una hoja por TABLE seleccionado, tipos, filtros, notas UTC e identificadores textuales; agrupa visualmente alcances comunes de indicadores. No cambia protección contra fórmulas ni límites. Las etiquetas explícitas de columnas de agrupación tienen precedencia sobre su etiqueta de esquema.
+
+La selección sigue siendo reporting.moduleIds: excluir un módulo no lo elimina del PANEL ni modifica sus cálculos. La propuesta externa para el primer caso conserva cuatro KPI y el detalle, excluye el módulo histórico sólo del informe, añade el campo relacionado Apellidos y mantiene Lote. Nombres y Apellidos se muestran contiguos: no existe un campo único de nombre completo ni se agrega una concatenación específica. Attendance y sus campos de presentación permanecen intactos. No se aplica configuración productiva ni se cambia el contrato de lectura/autenticación o el snapshot.
+
+Revertir sólo este ajuste visual a la base publicada conserva el exportador y la configuración válida de módulos/columnas; recupera la presentación anterior. No hay migración, cambios de DTO, formato local ni namespace. La definición propuesta se revierte restaurando exclusivamente los tres valores documentados, sin tocar registros.

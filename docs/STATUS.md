@@ -1,3 +1,12 @@
+## PANEL — informe compacto — local, sin publicar — 2026-11-29
+
+Base publicada 5dcd5750. Resumen y detalle sin portada independiente, paginación por
+espacio, lenguaje legible y zona común por sección. DTO, permisos, corte, límites e
+identidades intactos. Configuración propuesta conserva cuatro KPI/detalle y excluye
+el histórico sólo del exportable; incorpora Apellidos mediante relatedFields.
+Contrato en [PANEL_EXPORT.md](PANEL_EXPORT.md). Dos timeouts, C-14 y recepción
+diferida siguen separados; no hay cambios productivos ni nueva versión publicada.
+
 ## PANEL — exportación online genérica — local, sin publicar — 2026-11-29
 
 Día/Período por DATE configurado, orden multi-criterio compartido y preview/Excel/PDF

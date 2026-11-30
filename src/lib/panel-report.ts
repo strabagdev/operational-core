@@ -7,7 +7,7 @@ import { getApiPanel } from "./panels";
 import { panelDateRange } from "./panel-report-period";
 import { PANEL_FEATURES } from "./panel-consumer";
 import { prisma } from "./prisma";
-import { formatPresentationDateTime } from "./presentation-time-zone";
+import { reportDateLabel, reportDateTimeLabel } from "./panel-report-presentation";
 import { PANEL_REPORT_LIMITS, PANEL_REPORT_NOTICE, type PanelReport, type ReportCell, type ReportTable, type PanelReportPacket } from "./panel-report-model";
 import { PanelReportLimitError, panelReportPdf, panelReportXlsx } from "./panel-report-files";
 
@@ -20,7 +20,7 @@ export function reportCell(field:Field,value:unknown,zone:string,internal=false)
  if(Array.isArray(value)){const cells=value.map(v=>reportCell(field,v,zone,internal));return {type:"TEXT",value:cells.map(c=>c.text).join("; "),text:cells.map(c=>c.text).join("; ")};}
  if(typeof value==="object"){const label="displayName" in value?String(value.displayName):"—";return {type:"TEXT",value:label,text:label};}
  if(field.type==="DATE"){const range=panelDateRange(String(value));return {type:"DATE",value:range.from,text:range.from.split("-").reverse().join("/")};}
- if(field.type==="DATETIME")return {type:"DATETIME",value:String(value),text:formatPresentationDateTime(new Date(String(value)),zone),timeZone:zone};
+ if(field.type==="DATETIME")return {type:"DATETIME",value:String(value),text:reportDateTimeLabel(String(value),zone),timeZone:zone};
  if(field.type==="BOOLEAN"){const v=value===true||value==="true";return {type:"BOOLEAN",value:v,text:v?"Sí":"No"};}
  if(["INTEGER","DECIMAL","MONEY"].includes(field.type)){
   const n=Number(value),digits=String(value).replace(/[^0-9]/g,"").replace(/^0+/,"").length;
@@ -65,7 +65,7 @@ export async function collectPanelReport({appViewId,contractId,userId,input,cutA
   const f=config.filters.find(f=>f.id===id),value=input.filters[id];if(!f||value==null||value==="")return[];
   const binding=bindings.find(b=>b.filterId===id),field=binding?fieldsById.get(binding.fieldId):undefined;
   const label=f.label??field?.name??"Filtro";
-  if(f.temporal){const r=panelDateRange(value);return [`${label}: ${r.from} — ${r.to} (incluidos)`];}
+  if(f.temporal){const r=panelDateRange(value);return [`${label}: ${r.from===r.to?reportDateLabel(r.from):`Desde ${reportDateLabel(r.from)} · Hasta ${reportDateLabel(r.to)}`}`];}
   if(!field)throw new PanelReportError("PANEL_REPORT_FILTER","No se pudo acreditar la selección de un filtro del informe.");
   const selected=Array.isArray(value)?value:[value];
   const names=selected.map(v=>{
@@ -79,7 +79,7 @@ export async function collectPanelReport({appViewId,contractId,userId,input,cutA
  const tables:ReportTable[]=[],metrics:PanelReport["metrics"]=[];
  for(const panelModule of modules){const response=responses.get(panelModule.datasetId)!,data=response.datasets[0],definition=config.datasets.find(d=>d.id===panelModule.datasetId)!;
   const boundFilters=(definition.filters??[]).flatMap(b=>b.type==="PANEL_FILTER"?[b.filterId]:[]);
-  const periodApplies=boundFilters.includes(reporting.timeFilterId),scope=periodApplies?"Período seleccionado · DATE almacenado":"Acumulado al corte · no filtrado por el período seleccionado";
+  const periodApplies=boundFilters.includes(reporting.timeFilterId),scope=periodApplies?"Período seleccionado":"Acumulado al corte · independiente del período";
   if(panelModule.visualization.type==="KPI"){
    const cfg=panelModule.visualization.config;const result=cfg.composition?response.moduleResults.find(x=>x.moduleId===panelModule.id):response.metrics.find(m=>m.id===cfg.metricId);
    if(!result||("reason" in result && result.reason))throw new PanelReportError("PANEL_REPORT_INCOMPLETE","No están disponibles todas las métricas del informe.");
@@ -89,7 +89,8 @@ export async function collectPanelReport({appViewId,contractId,userId,input,cutA
    metrics.push({...(metricCell?{cell:metricCell}:{}),id:panelModule.id,label:cfg.label??panelModule.title??"Indicador",value,text:metricCell?.text??text,scope:filterLabels(applied).join(" · ")||scope});continue;
   }
   const fields=data.schema.fields;const tableConfig=panelModule.visualization.config;
-  const columns=[...(data.grouping?.primaryFieldId?[{fieldId:data.grouping.primaryFieldId}]:[]),...(data.grouping?.secondaryFieldId?[{fieldId:data.grouping.secondaryFieldId}]:[]),...tableConfig.columns].filter((c,i,all)=>all.findIndex(x=>x.fieldId===c.fieldId)===i);
+  const groupColumns=[data.grouping?.primaryFieldId,data.grouping?.secondaryFieldId].flatMap(fieldId=>fieldId?[tableConfig.columns.find(c=>c.fieldId===fieldId)??{fieldId}]:[]);
+  const columns=[...groupColumns,...tableConfig.columns].filter((c,i,all)=>all.findIndex(x=>x.fieldId===c.fieldId)===i);
   const resolved=columns.map(c=>{const field=fields.find(f=>f.id===c.fieldId);if(!field)throw new PanelReportError("PANEL_REPORT_FIELD","Una columna configurada ya no está disponible.");const zone="captureTime" in c&&c.captureTime?c.captureTime.timeZone:timeZone;return {column:c,field,zone};});
   const source=new Map(data.rows.map(row=>[row.id,row]));const ordered=data.grouping?data.grouping.groups.flatMap(g=>g.recordIds.map(id=>source.get(id)!)):data.rows;
   if(ordered.some(x=>!x)||new Set(ordered.map(r=>r.id)).size!==ordered.length||ordered.length!==data.rows.length)throw new PanelReportError("PANEL_REPORT_INCOMPLETE","El detalle no está completo.");
