@@ -100,7 +100,20 @@ export function serializeApiEntityDefinition(entityType: ApiEntityType & {
     ...serializeApiEntitySummary(entityType),
     fields: orderEntityFields(entityType.fields)
       .filter((field) => field.isActive)
-      .map(serializeApiEntityField),
+      .map(field => {
+        const serialized = serializeApiEntityField(field);
+        const config = field.config as Record<string, unknown> | null;
+        const rule = config?.integerReplacement as {version?: unknown; sourceFieldId?: unknown} | undefined;
+        const source = rule?.version === 1 && typeof rule.sourceFieldId === "string"
+          ? entityType.fields.find(f => f.id === rule.sourceFieldId) : undefined;
+        if (field.type === "INTEGER" && source?.type === "TEXT" && source.id !== field.id) {
+          return {...serialized, config: {...serialized.config, integerReplacement: {
+            version: 1, sourceFieldId: source.id,
+            source: {id: source.id, key: source.key, name: source.name, type: source.type},
+          }}};
+        }
+        return serialized;
+      }),
   };
 }
 

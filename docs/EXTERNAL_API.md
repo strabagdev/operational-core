@@ -2064,3 +2064,11 @@ Contrato, cuerpo, autorización, capacidad `range-v1`, snapshot y archivos compl
 [PANEL_EXPORT.md](PANEL_EXPORT.md). Respuesta JSON privada/no-store; no se modifica
 el GET paginado ni se admite `complete` desde URL. Errores de volumen/configuración
 no autorizan fallback a una exportación parcial o una copia guardada.
+
+### Compatibilidad opt-in de campo entero
+
+Una entidad puede configurar `EntityField.config.integerReplacement` en su INTEGER canónico. El servidor relee metadata bajo el fence de escritura, acepta el alias TEXT retirado para altas y exige versión vigente para cambios de cantidad. Contradicciones o valores archivados ambiguos generan conflicto, no éxito ni descarte. El cuerpo original mantiene su hash idempotente y la traducción se audita. Véase `INTEGER_FIELD_REPLACEMENT.md`, incluyendo importación y restricciones de rollback.
+
+## Entity definition: integer replacement review metadata
+
+An active INTEGER configured with integerReplacement exposes version:1, sourceFieldId and source:{id,key,name,type:"TEXT"} in its serialized config, only when the source is present in the same authorized entity definition. Inactive source fields remain excluded from the writable fields array. This read descriptor enables explicit review of old rejected commands; it does not translate client keys by label, change stored configuration or grant a write permission. The records write/idempotency protocol remains unchanged.

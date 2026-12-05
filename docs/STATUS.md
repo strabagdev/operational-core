@@ -1,3 +1,19 @@
+## Activación de cantidad — revisión protegida — local 2026-12-05
+
+El servicio compara la definición revisada de ambos campos dentro del fence
+exclusivo existente, antes de escribir. Cambio o revisión ausente aborta toda la
+operación y explica las propiedades afectadas; no se sustituye la expectativa para
+reintentar. Client f3d8aeff permanece intacto. Sin publicación/activación productiva.
+Contrato y límites: [INTEGER_REPLACEMENT_ACTIVATION_REVIEW.md](INTEGER_REPLACEMENT_ACTIVATION_REVIEW.md).
+
+## Metadata de resolución de cantidad — local 2026-12-04
+
+Incremento separado sobre72199: la definición API incluye el descriptor de origen
+sustituido que el serializador omitía. Sólo lectura; fuente inactiva no vuelve al
+formulario. Se requiere el candidato Client de resolución explícita antes de activar.
+Escrituras, traducción, idempotencia y las nueve operaciones de configuración no cambian.
+Sin publicación ni configuración productiva. Ver INTEGER_FIELD_REPLACEMENT.md.
+
 ## Entity-list Excel: automatic capture — local, unpublished — 2026-11-29
 
 Base 2114f6ad. Export reads supported authorized fields independently of the import
@@ -531,3 +547,7 @@ Definición Attendance opcional, DATE automático/manual, franjas SELECT sin sus
 PANEL vinculado: [OPERATIONAL_CALENDAR.md](./OPERATIONAL_CALENDAR.md). Transporte único
 eventOccurredAt y ruta versionada; pendientes conservados. Sin migración, publicación ni
 configuración productiva. Activación captureTime sigue pendiente.
+
+## Transición local de campo TEXT a INTEGER (sin activar)
+
+Implementación opt-in por IDs, validación de metadata bajo el fence existente, trazabilidad de traducción y conflictos explícitos. Conserva valores/auditoría y comandos originales. Importación protegida por definición y versión; rollback mantiene TEXT opcional y puente. Contrato y límites: `docs/INTEGER_FIELD_REPLACEMENT.md`. No publicado ni configurado en producción; no se modifican PANEL, Client ni sus módulos exportables.

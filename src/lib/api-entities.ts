@@ -57,8 +57,11 @@ export async function getApiContractEntities(contractId: string) {
 export async function getApiEntityDefinition(
   contractId: string,
   entityTypeId: string,
+  client: Pick<Prisma.TransactionClient, "entityType"> = prisma,
+  includeInactiveFields = false,
+  includeInactiveEntity = false,
 ) {
-  return prisma.entityType.findFirst({
+  return client.entityType.findFirst({
     select: {
       fields: {
         orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
@@ -89,9 +92,7 @@ export async function getApiEntityDefinition(
           type: true,
           updatedAt: true,
         },
-        where: {
-          isActive: true,
-        },
+        where: includeInactiveFields ? undefined : { isActive: true },
       },
       contractId: true,
       icon: true,
@@ -104,7 +105,7 @@ export async function getApiEntityDefinition(
     where: {
       contractId,
       id: entityTypeId,
-      isActive: true,
+      ...(includeInactiveEntity ? {} : {isActive: true}),
     },
   });
 }

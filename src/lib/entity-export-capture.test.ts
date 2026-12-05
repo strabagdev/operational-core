@@ -56,12 +56,14 @@ describe("entity list exports automatic captures without making them importable"
   it("imports permitted updates without including the automatic field in deletes or inserted values", async () => {
     const { book, sheet } = await exported(); sheet.spliceColumns(4, 1);
     const file = new File([await book.xlsx.writeBuffer()], "editable.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    const selected = context().entityType.fields;
+    const selected = context().entityType.fields.filter(f=>f.isActive);
+    const currentContext=context();currentContext.entityType.fields=selected;mocks.authorized.mockResolvedValue(currentContext);
     mocks.records.mockImplementation(async ({ where }: { where: { entityType?: { id: string } } }) => {
       if (where.entityType) return records().flatMap(r => r.outgoingRelations.map(rel => rel.targetRecord)).filter(r => r.entityTypeId === where.entityType!.id).filter((r, i, all) => all.findIndex(x => x.id === r.id) === i);
       return records();
     });
     const tx = {
+      entityType:{findFirst:vi.fn(async()=>currentContext.entityType)},
       appView: { findMany: mocks.views }, $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 2),
       entityField: { findMany: vi.fn(async () => selected.filter(f => f.type === "RELATION")) },
       entityValue: { deleteMany: vi.fn(async () => ({ count: 1 })), createMany: vi.fn(async () => ({ count: 1 })) },

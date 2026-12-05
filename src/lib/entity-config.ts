@@ -1,3 +1,5 @@
+import { lockWritePolicyTargets } from "./workflow-write-policy";
+import { assertIntegerReplacementDefinition, guardIntegerReplacementFieldEdit, guardIntegerReplacementFieldDeletion } from "./integer-field-replacement-config";
 import {protectCaptureFieldDefinition,captureTimeFieldIds} from "./capture-time";
 import { validateEntityRecordListConfig } from "./entity-record-list-config";
 import { assertRelationFieldEdit } from "./relation-cardinality-write";
@@ -810,6 +812,8 @@ export async function updateEntityField(
   const comparisonOnly = isComparisonOnlyEdit(field, input);
 
   return prisma.$transaction(async (tx) => {
+    await lockWritePolicyTargets(tx,[entityTypeId],true);
+    await guardIntegerReplacementFieldEdit(tx,contractId,entityTypeId,field,input);
     await assertRelationFieldEdit(tx, authorized.entityType.id, field.id, input);
     if(field.type==="DATETIME") await protectCaptureFieldDefinition(tx,entityTypeId,fieldId,input);
     if (input.display.primary && !comparisonOnly) {
@@ -847,6 +851,7 @@ export async function updateEntityField(
       );
     }
 
+    await assertIntegerReplacementDefinition(tx,contractId,entityTypeId);
     return updated;
   });
 }
@@ -880,6 +885,8 @@ export async function updateEntityFieldWithOptions(
   const comparisonOnly = isComparisonOnlyEdit(field, input);
 
   return prisma.$transaction(async (tx) => {
+    await lockWritePolicyTargets(tx,[entityTypeId],true);
+    await guardIntegerReplacementFieldEdit(tx,contractId,entityTypeId,field,input);
     await assertRelationFieldEdit(tx, authorized.entityType.id, field.id, input);
     if(field.type==="DATETIME") await protectCaptureFieldDefinition(tx,entityTypeId,fieldId,input);
     if (input.display.primary && !comparisonOnly) {
@@ -935,6 +942,7 @@ export async function updateEntityFieldWithOptions(
       );
     }
 
+    await assertIntegerReplacementDefinition(tx,contractId,entityTypeId);
     return updated;
   });
 }
@@ -1011,9 +1019,11 @@ export async function setEntityFieldActive(
   }
 
   if(field?.type==="DATETIME" && !isActive && (await captureTimeFieldIds(prisma,entityTypeId)).includes(fieldId)) throw userError("El campo automático está vinculado a una experiencia; conserva su definición e historial.");
-  return prisma.entityField.update({
-    where: { id: fieldId },
-    data: { isActive },
+  return prisma.$transaction(async tx=>{
+    await lockWritePolicyTargets(tx,[entityTypeId],true);
+    const updated=await tx.entityField.update({where:{id:fieldId},data:{isActive}});
+    await assertIntegerReplacementDefinition(tx,contractId,entityTypeId);
+    return updated;
   });
 }
 
@@ -1109,6 +1119,7 @@ export async function deleteUnusedEntityField(
 
   return prisma.$transaction(
     async (tx) => {
+      await lockWritePolicyTargets(tx,[entityTypeId],true);
       const field = await tx.entityField.findFirst({
         where: {
           id: fieldId,
@@ -1142,6 +1153,7 @@ export async function deleteUnusedEntityField(
         throw userError(getEntityFieldDeletionBlockedMessage(safety));
       }
 
+      await guardIntegerReplacementFieldDeletion(tx,contractId,entityTypeId,field.id);
       await tx.fieldOption.deleteMany({
         where: { entityFieldId: field.id },
       });
@@ -1149,6 +1161,7 @@ export async function deleteUnusedEntityField(
         where: { id: field.id },
       });
 
+      await assertIntegerReplacementDefinition(tx,contractId,entityTypeId);
       return field;
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },

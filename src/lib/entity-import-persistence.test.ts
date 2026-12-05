@@ -125,6 +125,7 @@ function tx() {
       upsert: vi.fn(),
     },
     entityType: {
+      findFirst:vi.fn(async()=>{const ctx=await mocks.getAuthorizedRecordEntityType.mock.results.at(-1)?.value;return ctx?.entityType??null;}),
       update: vi.fn(),
       updateMany: vi.fn(),
       upsert: vi.fn(),

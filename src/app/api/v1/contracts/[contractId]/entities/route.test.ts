@@ -827,7 +827,7 @@ describe("GET /api/v1/contracts/[contractId]/entities/[entityTypeId]/records/[re
 
 describe("PATCH /api/v1/contracts/[contractId]/entities/[entityTypeId]/records/[recordId]", () => {
   it("partially updates a record and leaves omitted values intact", async () => {
-    queryRaw.mockResolvedValueOnce([{ id: "record_1" }] as never);
+    queryRaw.mockResolvedValue([{ id: "record_1" }] as never);
     entityTypeFindFirst.mockResolvedValue(entity({
       fields: [
         field({ id: "field_codigo", key: "codigo", required: true }),

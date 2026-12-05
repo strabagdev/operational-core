@@ -1,3 +1,4 @@
+import { integerReplacementReview } from "@/lib/integer-field-replacement-review";
 import { relationCardinalityIssue } from "@/lib/relation-cardinality";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -35,6 +36,8 @@ import {
 
 import {
   createEntityFieldEditorAction,
+  configureIntegerFieldReplacementAction,
+  rollbackIntegerFieldReplacementAction,
   deleteEntityFieldFromListAction,
   deleteFieldOptionAction,
   reorderEntityFieldAction,
@@ -176,6 +179,22 @@ export default async function EntityTypeDetailPage({
       <Card>
         <CardHeader><CardTitle>Orden predeterminado del listado</CardTitle></CardHeader>
         <CardContent>
+          <details className="mb-5">
+            <summary>Compatibilidad de texto con un entero existente</summary>
+            <p className="my-2 text-sm text-muted-foreground">Conserva los valores y la auditoría anteriores. Sólo se activa si todos los registros ya tienen un entero verificado; no copia cantidades automáticamente.</p>
+            <form action={configureIntegerFieldReplacementAction.bind(null,contractId,entityType.id,integerReplacementReview(contractId,entityType.id,entityType.fields))} className="grid gap-3">
+              <label>Texto anterior<select name="sourceFieldId" required className="block border p-2">{entityType.fields.filter(f=>f.type==="TEXT"&&!f.multiple).map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+              <label>Entero canónico<select name="canonicalFieldId" required className="block border p-2">{entityType.fields.filter(f=>f.type==="INTEGER"&&f.isActive&&!f.multiple).map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+              <label>Nombre visible<input name="name" required minLength={2} className="block border p-2"/></label>
+              <Button type="submit">Activar compatibilidad</Button>
+            </form>
+            {entityType.fields.filter(f=>f.config && typeof f.config==="object" && !Array.isArray(f.config) && f.config.integerReplacement).map(f=><form key={f.id} className="mt-4 grid gap-2" action={rollbackIntegerFieldReplacementAction.bind(null,contractId,entityType.id)}>
+              <input type="hidden" name="canonicalFieldId" value={f.id}/>
+              <label>Nombre del entero al revertir<input name="name" required defaultValue={f.name} className="block border p-2"/></label>
+              <p className="text-sm">La reversión compatible conserva el entero obligatorio y el puente. El texto vuelve opcional; no se reconstruyen sus valores.</p>
+              <Button type="submit" variant="outline">Reabrir texto opcional</Button>
+            </form>)}
+          </details>
           <RecordListOrderForm action={updateEntityRecordListConfigAction.bind(null, contractId, entityType.id)}
             key={`${entityType.id}:${entityType.updatedAt.toISOString()}`}
             fields={listCandidates.filter(isSortableRecordField).map(field => ({ id: field.id, name: field.name }))}

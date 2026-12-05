@@ -272,3 +272,11 @@ describe("API entity serializers", () => {
     expect(new Date(serialized.updatedAt).toISOString()).toBe(serialized.updatedAt);
   });
 });
+
+// The retired source is metadata, never a newly writable field.
+it("exposes scoped integer replacement metadata without exposing an inactive input", () => {
+ const result=serializeApiEntityDefinition({...entity(),fields:[field({id:"old",key:"previous",name:"Previous",isActive:false}),field({id:"new",key:"quantity",type:"INTEGER",config:{integerReplacement:{version:1,sourceFieldId:"old"}}})]});
+ expect(result.fields).toHaveLength(1);
+ expect(result.fields[0].config).toMatchObject({integerReplacement:{version:1,sourceFieldId:"old",source:{id:"old",key:"previous",name:"Previous",type:"TEXT"}}});
+ expect(serializeApiEntityDefinition({...entity(),fields:[field({id:"new",type:"INTEGER",config:{integerReplacement:{version:1,sourceFieldId:"foreign"}}})]}).fields[0].config).not.toHaveProperty("integerReplacement");
+});

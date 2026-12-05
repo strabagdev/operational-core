@@ -165,7 +165,7 @@ export default async function EntityRecordDetailPage({
         </CardHeader>
         <CardContent>
           {isEditing ? (
-            <RecordForm presentationTimeZone={data.contract.presentationTimeZone} automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
+            <RecordForm expectedUpdatedAt={data.record.updatedAt.toISOString()} presentationTimeZone={data.contract.presentationTimeZone} automaticCaptureFieldIds={await captureTimeFieldIds(capturePrisma,entityTypeId)}
               action={updateEntityRecordAction.bind(
                 null,
                 contractId,

@@ -20,7 +20,7 @@ async function legacyGET(
     return access.response;
   }
 
-  const entity = await getApiEntityDefinition(access.context.contract.id, entityTypeId);
+  const entity = await getApiEntityDefinition(access.context.contract.id, entityTypeId, undefined, true);
 
   if (!entity) {
     return apiEntityNotFoundResponse();

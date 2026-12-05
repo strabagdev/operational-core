@@ -86,6 +86,8 @@ function field(overrides: Record<string, unknown> = {}) {
 
 function tx(fieldResult: ReturnType<typeof field> | null = field()) {
   return {
+    $queryRaw:vi.fn(async()=>[]),
+    entityType:{findFirst:entityTypeFindFirst},
     entityField: {
       findFirst: vi.fn(async () => fieldResult),
       delete: vi.fn(async ({ where }) => ({ id: where.id })),

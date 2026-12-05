@@ -1,3 +1,4 @@
+import { currentIntegerWriteEntity, translateIntegerForm } from "./integer-field-replacement";
 import { sortableRecordFieldTypes, validateEntityRecordListConfig } from "./entity-record-list-config";
 import { formatPresentationDateTime } from "./presentation-time-zone";
 import { protectCaptureValues } from "./capture-time";
@@ -901,37 +902,39 @@ export async function createEntityRecord(
     return null;
   }
 
+  return prisma.$transaction(async (tx) => {
+    await assertGenericEntityWritesAllowed(tx, [authorized.entityType.id]);
+    const current = await currentIntegerWriteEntity(tx, contractId, entityTypeId);
+    const translated = translateIntegerForm(current.pairs, formData);
   const values = await validateEntityValues({
-    fields: authorized.entityType.fields,
-    formData,
+    fields: current.entity.fields,
+    formData: translated.formData,
     mode: "create",
   });
   const relations = await validateRelationValues({
     contractId: authorized.contract.id,
     entityTypeId: authorized.entityType.id,
-    fields: authorized.entityType.fields,
-    formData,
+    fields: current.entity.fields,
+    formData: translated.formData,
   });
   const displayName = await buildEntityRecordDisplayName({
     contractId: authorized.contract.id,
-    fields: authorized.entityType.fields,
+    fields: current.entity.fields,
     relations,
     values,
   });
   const valueChanges = buildValueChanges({
-    fields: authorized.entityType.fields,
+    fields: current.entity.fields,
     oldValues: [],
     newValues: values,
   });
   const relationChanges = await buildRelationChanges({
     contractId: authorized.contract.id,
-    fields: authorized.entityType.fields.filter((field) => field.type === "RELATION"),
+    fields: current.entity.fields.filter((field) => field.type === "RELATION"),
     oldRelations: [],
     newRelations: relations,
   });
 
-  return prisma.$transaction(async (tx) => {
-    await assertGenericEntityWritesAllowed(tx, [authorized.entityType.id]);
     await protectCaptureValues(tx,authorized.entityType.id,values);
     const record = await tx.entityRecord.create({
       data: {
@@ -964,6 +967,7 @@ export async function createEntityRecord(
       action: "RECORD_CREATED",
       summary: `Creó ${authorized.entityType.name} ${record.displayName}`,
       metadata: {
+        ...(translated.trace.length ? {integerFieldReplacement: translated.trace} : {}),
         displayName: record.displayName,
         entityTypeName: authorized.entityType.name,
       },
@@ -989,6 +993,7 @@ export async function updateEntityRecord(
 
   return prisma.$transaction(async (tx) => {
     await assertGenericEntityWritesAllowed(tx, [entityTypeId]);
+    const current = await currentIntegerWriteEntity(tx, contractId, entityTypeId);
     await lockEntityRecordForUpdate(tx, recordId, entityTypeId);
     const authorized = await getAuthorizedEntityRecord(
       contractId,
@@ -1000,34 +1005,35 @@ export async function updateEntityRecord(
 
     if (!authorized) return null;
 
+    const translated = translateIntegerForm(current.pairs, formData, authorized.record);
     let values = await validateEntityValues({
-      fields: authorized.entityType.fields,
-      formData,
+      fields: current.entity.fields,
+      formData: translated.formData,
       mode: "edit",
       recordId: authorized.record.id,
     });
-    values = await protectCaptureValues(tx,entityTypeId,values,recordId,undefined,authorized.entityType.fields.filter(f=>formData.has(fieldInputName(f.id))).map(f=>f.id));
+    values = await protectCaptureValues(tx,entityTypeId,values,recordId,undefined,authorized.entityType.fields.filter(f=>translated.formData.has(fieldInputName(f.id))).map(f=>f.id));
     const relations = await validateRelationValues({
       contractId: authorized.contract.id,
       entityTypeId: authorized.entityType.id,
-      fields: authorized.entityType.fields,
-      formData,
+      fields: current.entity.fields,
+      formData: translated.formData,
       sourceRecordId: authorized.record.id,
     });
     const displayName = await buildEntityRecordDisplayName({
       contractId: authorized.contract.id,
-      fields: authorized.entityType.fields,
+      fields: current.entity.fields,
       relations,
       values,
     });
     const valueChanges = buildValueChanges({
-      fields: authorized.entityType.fields,
+      fields: current.entity.fields,
       oldValues: authorized.record.values,
       newValues: values,
     });
     const relationChanges = await buildRelationChanges({
       contractId: authorized.contract.id,
-      fields: authorized.entityType.fields.filter((field) => field.type === "RELATION"),
+      fields: current.entity.fields.filter((field) => field.type === "RELATION"),
       oldRelations: authorized.record.outgoingRelations,
       newRelations: relations,
     });
@@ -1037,13 +1043,14 @@ export async function updateEntityRecord(
       relationChanges.removed.length > 0;
 
     if (!hasChanges) {
+      if (translated.trace.length) await createAuditEvent(tx,{contractId,entityTypeId,entityRecordId:recordId,actorUserId:userId,action:"RECORD_UPDATED",summary:"Compatibilidad aplicada sin modificar valores",metadata:{integerFieldReplacement:translated.trace}});
       return authorized.record;
     }
 
     await tx.entityValue.deleteMany({
       where: {
         entityRecordId: authorized.record.id,
-        entityFieldId: { in: authorized.entityType.fields.map((field) => field.id) },
+        entityFieldId: { in: current.entity.fields.map((field) => field.id) },
       },
     });
 
@@ -1080,6 +1087,7 @@ export async function updateEntityRecord(
         action: "RECORD_UPDATED",
         summary: `Actualizó ${authorized.entityType.name} ${updatedRecord.displayName}`,
         metadata: {
+          ...(translated.trace.length ? {integerFieldReplacement: translated.trace} : {}),
           displayName: updatedRecord.displayName,
           entityTypeName: authorized.entityType.name,
         },
@@ -1096,6 +1104,7 @@ export async function updateEntityRecord(
         action: "RELATION_ADDED",
         summary: `Agregó relaciones en ${authorized.entityType.name} ${updatedRecord.displayName}`,
         metadata: {
+          ...(translated.trace.length ? {integerFieldReplacement: translated.trace} : {}),
           displayName: updatedRecord.displayName,
           entityTypeName: authorized.entityType.name,
         },
@@ -1112,6 +1121,7 @@ export async function updateEntityRecord(
         action: "RELATION_REMOVED",
         summary: `Quitó relaciones en ${authorized.entityType.name} ${updatedRecord.displayName}`,
         metadata: {
+          ...(translated.trace.length ? {integerFieldReplacement: translated.trace} : {}),
           displayName: updatedRecord.displayName,
           entityTypeName: authorized.entityType.name,
         },

@@ -55,12 +55,14 @@ export function RecordForm({
   fieldErrors = {},
   automaticCaptureFieldIds = [],
   presentationTimeZone = "UTC",
+  expectedUpdatedAt,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   formValues?: Record<string, string[]>;
   fields: Field[];
   automaticCaptureFieldIds?: string[];
   presentationTimeZone?: string;
+  expectedUpdatedAt?: string;
   values?: ExistingValue[];
   submitLabel: string;
   relationOptions?: Record<string, RelationOption[]>;
@@ -69,6 +71,7 @@ export function RecordForm({
 }) {
   return (
     <form action={action} className="grid gap-5">
+      {expectedUpdatedAt ? <input type="hidden" name="expectedUpdatedAt" value={expectedUpdatedAt}/> : null}
       {fields.length > 0 ? (
         fields.map((field) => (
           automaticCaptureFieldIds.includes(field.id) ? <div key={field.id} className="grid gap-2 text-sm">

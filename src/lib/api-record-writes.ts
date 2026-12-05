@@ -1,3 +1,4 @@
+import { currentIntegerWriteEntity, translateIntegerReplacement, IntegerReplacementError, type ReplacementTrace } from "./integer-field-replacement";
 import { protectCaptureValues } from "./capture-time";
 import { assertGenericEntityWritesAllowed, WorkflowWritePolicyError } from "./workflow-write-policy";
 import { createHash } from "node:crypto";
@@ -110,15 +111,15 @@ export async function createApiEntityRecord({
       });
 
       await assertGenericEntityWritesAllowed(tx, [entity.id]);
-      const mutation = await buildCreateMutation({
-        contractId,
-        entity,
-        rawValues: parsed.body.values,
-      });
+      const current = await currentIntegerWriteEntity(tx, contractId, entity.id);
+      const translated = translateIntegerReplacement(current.pairs, parsed.body.values);
+      const mutation = { ...await buildCreateMutation({
+        contractId, entity: current.entity, rawValues: translated.values,
+      }), replacementTrace: translated.trace };
       const record = await createRecordInTransaction({
         appId,
         displayNameOverride: parsed.body.displayName,
-        entity,
+        entity: current.entity,
         mutation,
         tx,
         userId,
@@ -224,12 +225,17 @@ export async function patchApiEntityRecord({
         let entityRecordId: string | null = null;
         let response: StoredPatchResponse;
 
+        let conflictRecord: Awaited<ReturnType<typeof getApiEntityRecord>> = null;
+        let conflictEntity = entity;
         try {
           await assertGenericEntityWritesAllowed(tx, [entity.id]);
+          const current = await currentIntegerWriteEntity(tx, contractId, entity.id);
+          conflictEntity = current.entity;
           const locked = await lockEntityRecordForUpdate(tx, recordId, entity.id);
           const existing = locked
-            ? await getApiEntityRecord({ client: tx, entityType: entity, recordId })
+            ? await getApiEntityRecord({ client: tx, entityType: {...current.entity,fields:[...current.entity.fields,...current.pairs.map(p=>p.source)]}, recordId })
             : null;
+          conflictRecord = existing;
           entityRecordId = existing?.id ?? null;
 
           if (!existing) {
@@ -243,47 +249,48 @@ export async function patchApiEntityRecord({
                 ok: false,
                 error: {
                   code: "REMOTE_VERSION_CHANGED",
-                  details: { record: serializeApiEntityRecord({ fields: entity.fields, record: existing }) },
+                  details: { record: serializeApiEntityRecord({ fields: current.entity.fields, record: existing }) },
                   message: "El registro cambió desde la última lectura.",
                 },
               },
               status: 409,
             };
           } else {
-            const mutation = await buildPatchMutation({
-              contractId,
-              entity,
-              existingRecord: existing,
-              rawValues: parsed.body.values,
-              recordId,
-            });
+            const translated = translateIntegerReplacement(current.pairs, parsed.body.values, existing, parsed.body.expectedUpdatedAt);
+            const mutation = { ...await buildPatchMutation({
+              contractId, entity: current.entity, existingRecord: existing, rawValues: translated.values, recordId,
+            }), replacementTrace: translated.trace };
             await updateRecordInTransaction({
               appId,
               displayNameOverride: parsed.body.displayName,
-              entity,
+              entity: current.entity,
               existingRecord: existing,
               mutation,
               tx,
               userId,
             });
-            const updated = await getApiEntityRecord({ client: tx, entityType: entity, recordId });
+            const updated = await getApiEntityRecord({ client: tx, entityType: current.entity, recordId });
 
             if (!updated) throw new Error("Updated API record could not be reloaded.");
 
             response = {
               body: {
                 ok: true,
-                data: { record: serializeApiEntityRecord({ fields: entity.fields, record: updated }) },
+                data: { record: serializeApiEntityRecord({ fields: current.entity.fields, record: updated }) },
               },
               status: 200,
             };
           }
         } catch (error) {
+          if (error instanceof IntegerReplacementError && error.status === 409 && conflictRecord) {
+            response = {status:409, body:{ok:false,error:{code:"REMOTE_VERSION_CHANGED",message:error.message,details:{reason:error.code,record:serializeApiEntityRecord({fields:conflictEntity.fields,record:conflictRecord})}}}};
+          } else {
           const mapped = mapApiWriteException(error);
           response = {
             body: await mapped.response.json() as Record<string, unknown>,
             status: mapped.response.status,
           };
+          }
         }
 
         await tx.apiIdempotencyKey.update({
@@ -710,7 +717,7 @@ async function createRecordInTransaction({
   appId: string;
   displayNameOverride?: string | null;
   entity: ApiRecordEntity;
-  mutation: { values: SerializedFieldValue[]; relations: RelationInput[] };
+  mutation: { values: SerializedFieldValue[]; relations: RelationInput[]; replacementTrace?: ReplacementTrace[] };
   tx: Prisma.TransactionClient;
   userId: string;
 }) {
@@ -750,6 +757,7 @@ async function createRecordInTransaction({
     entityRecordId: record.id,
     entityTypeId: entity.id,
     metadata: {
+      ...(mutation.replacementTrace?.length ? {integerFieldReplacement: mutation.replacementTrace} : {}),
       apiExternalAppId: appId,
       displayName: record.displayName,
       entityTypeName: entity.name,
@@ -781,25 +789,24 @@ async function runPatchTransaction({
   userId: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await assertGenericEntityWritesAllowed(tx, [entity.id]);
+    const current = await currentIntegerWriteEntity(tx, contractId, entity.id);
     const locked = await lockEntityRecordForUpdate(tx, recordId, entity.id);
     const existing = locked
-      ? await getApiEntityRecord({ client: tx, entityType: entity, recordId })
+      ? await getApiEntityRecord({ client: tx, entityType: {...current.entity,fields:[...current.entity.fields,...current.pairs.map(p=>p.source)]}, recordId })
       : null;
 
     if (!existing) return null;
 
-    const mutation = await buildPatchMutation({
-      contractId,
-      entity,
-      existingRecord: existing,
-      rawValues: body.values,
-      recordId,
-    });
+    const translated = translateIntegerReplacement(current.pairs, body.values, existing, body.expectedUpdatedAt);
+    const mutation = { ...await buildPatchMutation({
+      contractId, entity: current.entity, existingRecord: existing, rawValues: translated.values, recordId,
+    }), replacementTrace: translated.trace };
 
     return updateRecordInTransaction({
       appId,
       displayNameOverride: body.displayName,
-      entity,
+      entity: current.entity,
       existingRecord: existing,
       mutation,
       tx,
@@ -821,7 +828,7 @@ async function updateRecordInTransaction({
   displayNameOverride?: string | null;
   entity: ApiRecordEntity;
   existingRecord: NonNullable<Awaited<ReturnType<typeof getApiEntityRecord>>>;
-  mutation: { values: SerializedFieldValue[]; relations: RelationInput[] };
+  mutation: { values: SerializedFieldValue[]; relations: RelationInput[]; replacementTrace?: ReplacementTrace[] };
   tx: Prisma.TransactionClient;
   userId: string;
 }) {
@@ -852,6 +859,7 @@ async function updateRecordInTransaction({
     relationChanges.added.length === 0 &&
     relationChanges.removed.length === 0
   ) {
+    if (mutation.replacementTrace?.length) await createAuditEvent(tx,{contractId:entity.contractId,entityTypeId:entity.id,entityRecordId:existingRecord.id,actorUserId:userId,action:"RECORD_UPDATED",summary:"Compatibilidad aplicada sin modificar valores",metadata:{apiExternalAppId:appId,integerFieldReplacement:mutation.replacementTrace}});
     return existingRecord;
   }
 
@@ -876,6 +884,7 @@ async function updateRecordInTransaction({
     entityRecordId: existingRecord.id,
     entityTypeId: entity.id,
     metadata: {
+      ...(mutation.replacementTrace?.length ? {integerFieldReplacement: mutation.replacementTrace} : {}),
       apiExternalAppId: appId,
       displayName: updatedRecord.displayName,
       displayNameChanged,
@@ -893,7 +902,8 @@ async function updateRecordInTransaction({
       entityRecordId: existingRecord.id,
       entityTypeId: entity.id,
       metadata: {
-        apiExternalAppId: appId,
+        ...(mutation.replacementTrace?.length ? {integerFieldReplacement: mutation.replacementTrace} : {}),
+      apiExternalAppId: appId,
         displayName: updatedRecord.displayName,
         entityTypeName: entity.name,
       },
@@ -910,7 +920,8 @@ async function updateRecordInTransaction({
       entityRecordId: existingRecord.id,
       entityTypeId: entity.id,
       metadata: {
-        apiExternalAppId: appId,
+        ...(mutation.replacementTrace?.length ? {integerFieldReplacement: mutation.replacementTrace} : {}),
+      apiExternalAppId: appId,
         displayName: updatedRecord.displayName,
         entityTypeName: entity.name,
       },
@@ -1118,6 +1129,8 @@ function mapApiWriteException(error: unknown) {
   if (error instanceof ApiRecordInputError) {
     return writeError(error.code, error.message);
   }
+
+  if (error instanceof IntegerReplacementError) return {ok:false as const,response:error.status===409 ? conflict(error.message,error.code) : badRequest(error.message,error.code)};
 
   if (error instanceof FieldValidationError) {
     return writeError("INVALID_FIELD_VALUE", "Uno o más campos tienen valores inválidos.");

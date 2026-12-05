@@ -1,5 +1,8 @@
 "use server";
 
+import type { IntegerReplacementReview } from "@/lib/integer-field-replacement-review";
+import { configureIntegerFieldReplacement, rollbackIntegerFieldReplacement } from "@/lib/integer-field-replacement-config";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { Prisma } from "@prisma/client";
@@ -572,4 +575,22 @@ function preserveFieldEditorValues(formData: FormData) {
   }
 
   return values;
+}
+
+/** Explicit admin-only operation; never activated by a record write or field name. */
+export async function configureIntegerFieldReplacementAction(contractId:string,entityTypeId:string,expectedDefinition:IntegerReplacementReview,formData:FormData) {
+  const userId=await requireUserId();
+  try {
+  const result=await configureIntegerFieldReplacement({contractId,entityTypeId,userId,expectedDefinition,canonicalFieldId:String(formData.get("canonicalFieldId")??""),sourceFieldId:String(formData.get("sourceFieldId")??""),name:String(formData.get("name")??"")});
+  if(!result)throw new Error("No tienes permiso para configurar esta entidad.");
+  } catch(error) {redirect(entityTypePath(contractId,entityTypeId,friendlyActionError(error)));}
+  revalidatePath(entityTypePath(contractId,entityTypeId));
+}
+export async function rollbackIntegerFieldReplacementAction(contractId:string,entityTypeId:string,formData:FormData) {
+  const userId=await requireUserId();
+  try {
+  const result=await rollbackIntegerFieldReplacement({contractId,entityTypeId,userId,canonicalFieldId:String(formData.get("canonicalFieldId")??""),name:String(formData.get("name")??"")});
+  if(!result)throw new Error("No tienes permiso para configurar esta entidad.");
+  } catch(error) {redirect(entityTypePath(contractId,entityTypeId,friendlyActionError(error)));}
+  revalidatePath(entityTypePath(contractId,entityTypeId));
 }

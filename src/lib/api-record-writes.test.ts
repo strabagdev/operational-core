@@ -11,13 +11,14 @@ import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  createApiEntityRecord,
-  patchApiEntityRecord,
+  createApiEntityRecord as createImpl,
+  patchApiEntityRecord as patchImpl,
   stableRecordRequestHash,
 } from "./api-record-writes";
 import { prisma } from "@/lib/prisma";
 
 const prismaMock = vi.hoisted(() => ({
+  entityType: {findFirst:vi.fn()},
   appView: {findMany:vi.fn(async()=>[])},
   $queryRaw: vi.fn(),
   $transaction: vi.fn(),
@@ -1024,4 +1025,15 @@ function relationTarget(id: string, overrides: Record<string, unknown> = {}) {
     id,
     ...overrides,
   };
+}
+
+// Each fixture now supplies the current definition at the new transaction-bound read.
+// Stale-definition behavior is tested separately against real PostgreSQL.
+function createApiEntityRecord(input:Parameters<typeof createImpl>[0]) {
+  prismaMock.entityType.findFirst.mockResolvedValue(input.entity);
+  return createImpl(input);
+}
+function patchApiEntityRecord(input:Parameters<typeof patchImpl>[0]) {
+  prismaMock.entityType.findFirst.mockResolvedValue(input.entity);
+  return patchImpl(input);
 }
