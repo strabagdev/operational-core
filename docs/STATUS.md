@@ -1,3 +1,13 @@
+## Revisión de catálogo — correcciones locales en validación — 2026-12-13
+
+Época al retirar/reincorporar fuentes y propiedad por ejecución de known; migración de metadatos sin poda. Resultados nuevos en runs/catalog-review-fixes-20261213, pendientes de controles del build nuevo. No KPI ni publicación. El estado anterior se conserva como histórico.
+
+## Catálogo incremental Attendance — trabajo local nuevo, sin publicar — 2026-12-13
+
+Contrato y límites en [ATTENDANCE_CATALOG_DELTA.md](ATTENDANCE_CATALOG_DELTA.md). Validación en curso; KPI bloqueado hasta controles de identidad/Chromium/OPFS. No representa recuperación de los artefactos perdidos.
+
+# Current Status
+
 ## Activación de cantidad — revisión protegida — local 2026-12-05
 
 El servicio compara la definición revisada de ambos campos dentro del fence
@@ -551,3 +561,36 @@ configuración productiva. Activación captureTime sigue pendiente.
 ## Transición local de campo TEXT a INTEGER (sin activar)
 
 Implementación opt-in por IDs, validación de metadata bajo el fence existente, trazabilidad de traducción y conflictos explícitos. Conserva valores/auditoría y comandos originales. Importación protegida por definición y versión; rollback mantiene TEXT opcional y puente. Contrato y límites: `docs/INTEGER_FIELD_REPLACEMENT.md`. No publicado ni configurado en producción; no se modifican PANEL, Client ni sus módulos exportables.
+
+
+Catálogo Attendance, continuación local 13/12/2026: fuentes publicadas históricas recuperadas y readiness atómico integrado; Chromium inicial/unchanged pasan, delta compartido entre AppViews bloqueado por CATALOG_BASE_CHANGED. No KPI ni publicación. Ver [ATTENDANCE_CATALOG_DELTA.md](ATTENDANCE_CATALOG_DELTA.md).
+
+Catálogo compartido entre AppViews: corrección local 13/12/2026 con revisión canónica de la colección y acreditación por vista, aplicación única transaccional y protección de full obsoleto. Regresiones secuenciales/concurrentes y control Chromium del delta aprobados; control adicional offline del arnés bloqueado, sin KPI. Ver ATTENDANCE_CATALOG_DELTA.md y runs/shared-catalog-20261213/REPORT.md del laboratorio.
+
+
+## Cierre local de las correcciones — 13/12/2026
+Regresiones nuevas: Client 34 PASS; Core 12 + 2 lifecycle + 8 shared PASS. Suites: Client 3144 PASS/100 omitidas; Core 1533 PASS/266 omitidas; typecheck, lint y build pasan. Los fallos previos se conservan. Build nuevo bc4981be87d7f6cb8ec108522894b6d2d28fe42427020c2abbc94bfa1e98b1a2.
+Controles Chromium/OPFS: 1–4 PASS; 5 búsqueda offline previa al cierre PASS, reapertura FAILED por Observation 20000ms; 6 final pendiente. El recibo físico preliminar sí pasó, pero no sustituye el control final. No hay validación integral ni KPI. PostgreSQL, Core, proxy y Chromium propios quedaron apagados. La captura al vencer el plazo muestra sesión/conectividad offline correctas: no demuestra que las comprobaciones restantes hayan pasado ni identifica la causa. Evidencia: runs/catalog-review-fixes-20261213/REPORT.md.
+Coste sintético sin poda: 10000 personas modificadas, 40000 filas históricas, 100 páginas de 100. La selección actual vuelve a obtener los 10000 IDs por página (1000000 IDs acumulados, 40000100 bytes de arrays JSON, no bytes de red PostgreSQL). p50/p95 de selección+materialización SQL: 16,52/19,89 ms por página. Es una única ejecución ordenada; excluye autorización, HTTP, SQLite y pintura y no acredita capacidad ilimitada. No se implementa retención ni poda sin política aprobada.
+
+
+## Nota final vigente — catálogo Attendance — 13/12/2026
+
+Esta nota supera, para el estado actual de validación del catálogo, los handoffs y cierres anteriores que dicen «en validación», «control 5 FAILED» o «control 6 pendiente». Se conservan íntegros como evidencia histórica; no se convierten retroactivamente en PASS.
+
+Los seis controles funcionales tienen PASS para el mismo build de manifiesto SHA-256 **bc4981be87d7f6cb8ec108522894b6d2d28fe42427020c2abbc94bfa1e98b1a2**, en ejecuciones distintas, con código/build sin cambios:
+
+| Control | Evidencia PASS |
+|---|---|
+| 1. Full inicial e identidad directa | [Resultado](../../runs/catalog-review-fixes-20261213/evidence/control-01-result.json) |
+| 2. Sesión nueva unchanged y reutilización cálida | [Resultado](../../runs/catalog-review-fixes-20261213/evidence/scenario-02-result.json) |
+| 3. Alta/modificación/baja y AppViews compartidas | [Resultado](../../runs/catalog-review-fixes-20261213/evidence/control-03-result.json) |
+| 4. Interrupción, copia anterior y recuperación | [Resultado](../../runs/catalog-review-fixes-20261213/evidence/control-04-result.json) |
+| 5. Offline, cierre/reapertura OPFS y reconexión | [Resultado](../../runs/catalog-reopen-ready-20261213/evidence/control-05-result.json) |
+| 6. UI → SQLite → recibo/ACK → Core | [Resultado](../../runs/catalog-control06-provenance-20261213/evidence/control-06-result.json) |
+
+El control 6 usa la captura HTTP histórica verificada por SHA-256 y clientRequestId exacto; no repite el POST ni debilita identidad. Su FAILED anterior se conserva. La reapertura cubre datos persistidos con outbox vacío, no replay de una nueva intención pendiente; la interrupción Chromium es full y no acredita delta multipágina interrumpido en navegador.
+
+El KPI anterior fue no confirmatorio, usó otro build (8ea6bcf9…) y **no demuestra reducción del tiempo entre retiros ni rendimiento de este build**. No se ejecutó un nuevo KPI. Historial sin poda: cada página del delta vuelve a seleccionar todos los IDs cambiados; no se afirma capacidad ilimitada.
+
+Las bases b9e092f9… /7d457546… son últimas publicaciones archivadas verificadas, no una afirmación de despliegue vigente. El cierre documental no integra ni publica: las ramas destino y el orden compatible Core/migraciones antes del Client se detallan en el [paquete actualizado](../../integration-review-handoff-20261213/REVIEW.md).

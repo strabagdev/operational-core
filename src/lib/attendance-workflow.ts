@@ -869,7 +869,7 @@ async function getLatestAttendanceRecords({
   });
 }
 
-async function getAttendanceWorkflowContext({
+export async function getAttendanceWorkflowContext({
   appViewId,
   contractId,
   userId,
