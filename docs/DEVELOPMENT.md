@@ -259,7 +259,7 @@ The record list for an entity type exposes:
 
 Supported import field types are `TEXT`, `TEXTAREA`, `EMAIL`, `PHONE`, `URL`, `INTEGER`, `DECIMAL`, `MONEY`, `BOOLEAN`, `DATE`, `DATETIME`, `TIME`, `SELECT`, `MULTISELECT`, and `RELATION`.
 
-`FILE` and `IMAGE` are excluded from the workbook. If an active excluded field is required, the basic import is blocked instead of creating invalid records.
+`FILE` and `IMAGE` are exported as read-only references and excluded from editable creation templates. Existing references survive reimport unchanged; creates still validate required fields and workflow restrictions. See the Excel Round-Trip contract below.
 
 Use semicolons for `MULTISELECT` labels, for example:
 
@@ -303,3 +303,52 @@ Verify:
 - record audit history;
 - contract activity at `/app/contracts/[contractId]/activity`;
 - nonexistent or unauthorized resources return no protected data.
+
+## Mandatory Excel Round-Trip development rule
+
+Before changing any field type, serializer, parser, field access semantics, replacement/provider
+registry or record writer, read [the Excel contract](PCORE-010-basic-excel-import.md). Export,
+preview, templates and confirmation must share `buildExcelCompatibility` and the exhaustive
+`EXCEL_FIELD_BEHAVIOR` policy. Declare how new field types and automatic/calculated/read-only
+providers export, parse and preserve values; add actual workbook round-trip tests in the same change.
+Do not create per-entity exceptions, independent allowlists or infer write access from a column name.
+
+Required regressions: untouched import has no writes/version bump/audit, edits touch only changed
+editable fields, managed values and identity/relation IDs survive, stale versions/fingerprints are
+rejected atomically, structure compatibility is explicit and traditional templates still work.
+Keep canonical DATE, TIME, UTC/zone and numeric/null semantics. Run the required lint, TypeScript,
+full tests, build and diff checks. For PostgreSQL proof, the opt-in `EXCEL_ROUND_TRIP_PG=1` suite
+accepts only the documented disposable local database, cleans prefixed fixtures and must never be
+redirected to shared Railway/production. No Playwright is needed for this contract.
+
+## Build alternative in restricted environments
+
+`npm run build` keeps the default Next.js/Turbopack behavior. When the environment prevents
+Turbopack from binding its local CSS worker port, use the supported Next.js alternative:
+
+```bash
+npm run build:webpack
+# Equivalent existing script invocation: npm run build -- --webpack
+```
+
+The integration also marks `pdfkit` as a `serverExternalPackages` dependency. Main's PANEL/PDF renderer stays unchanged; native Node loading preserves fontkit asset URLs, which webpack otherwise turns into an incompatible URL wrapper during route evaluation. Keep PDFKit installed at runtime and include traced assets in deployments. Google Fonts still requires network access or a populated Next font cache; webpack does not remove that requirement.
+
+The audited Webpack build completes compilation, TypeScript, page-data collection, static page
+generation and production traces. Run lint and tests separately as required. This changes no
+application fonts, framework checks, production data or deployment configuration. See the installed
+Next 16.3 CLI guide, `node_modules/next/dist/docs/01-app/03-api-reference/06-cli/next.md`.
+
+For real spreadsheet regression, `EXCEL_ROUND_TRIP_PG=1 EXCEL_ROUND_TRIP_LO=1` enables the guarded
+local PostgreSQL and LibreOffice UNO tests. Python must be able to import `uno`;
+`EXCEL_OFFICE_PYTHON` and `LIBREOFFICE_BIN` may select an isolated installation. The suite
+executes native Calc open/save/edit/sort/filter/value-paste operations, asserts the actual sorted
+order/hidden rows, and checks persisted versions, values, identities and audits. It is not proof
+of Microsoft Excel UI compatibility. No production database or real user workbook may be used.
+
+### Railway build alignment for Excel Round-Trip
+
+`railway.json` explicitly selects `npm run prisma:generate && npm run build:webpack` for the
+next deployment. The default `npm run build` remains available and is still checked; production
+Railpack will use the validated webpack path. No remote service settings were changed by the
+technical close. Signing-variable presence and rotation constraints are documented in
+[OPERATIONS.md](OPERATIONS.md#excel-round-trip--build-y-firma-en-railway).

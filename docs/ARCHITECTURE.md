@@ -352,3 +352,32 @@ Contract.presentationTimeZone is a Core-only consultation preference (UTC by def
 administered by the existing contract editor with IANA validation and preview. It affects
 metadata and DATETIME labels, never stored instants, DATE, write parsers or experience zones.
 See [CONTRACT_PRESENTATION_TIME_ZONE.md](./CONTRACT_PRESENTATION_TIME_ZONE.md).
+
+## Permanent Excel Round-Trip invariant
+
+Every successful Excel export must be reimportable after edits to editable cells, while entity
+structure, permissions and record versions remain compatible. This is an entity-independent Core
+contract, including future entities and field types. `src/lib/excel-round-trip.ts` is the shared
+compatibility authority for export, templates, preview and confirmation; no separate allowlists or
+entity-name exceptions are allowed. Every Prisma field type must declare explicit Excel behavior
+and have permanent round-trip coverage before introduction.
+
+Managed, calculated, automatic and read-only columns are recognized but never written from Excel.
+Signed original identities/schema/cell baselines plus record versions and EAV/relation fingerprints
+prevent guessing identities or overwriting stale data. No-op imports make no writes or audit events;
+edited imports persist only canonical value/relation differences, preserving original IDs and all
+untouched values. Confirmation revalidates under entity/record fences in a serializable transaction.
+Legacy creation templates remain supported; actual updates require a current exported version.
+Export and import share the same size/row envelope, and genuine incompatibilities name the offending
+columns. Full formats, compatible structure changes, main integration and coverage are defined in
+[the Excel contract](PCORE-010-basic-excel-import.md). This does not add entity-specific workflows,
+change RELATION persistence or create a second write/authorization engine.
+
+The final Excel audit adds a portable text envelope (32,767 code units per cell, 16,300 per
+paragraph, no C0/DEL transport controls), ASCII base64 signed metadata with legacy raw-envelope
+reading, ST_Xstring escaping and supplementary-Unicode-safe XML loading. A detected loss of signed
+metadata cannot silently downgrade a new OPCO export to a legacy import. Blank-id creation is
+identified by empty version/no original identity note, independently of sorted row position.
+Decimal edits must fit DECIMAL(20,6) without rounding. Record locks and changed-field deletions are
+batched; serializable import has a 30-second bounded write budget. Evidence, compatibility impact
+and unverified clients are recorded in [the integration evidence](EXCEL_ROUND_TRIP_INTEGRATION.md).

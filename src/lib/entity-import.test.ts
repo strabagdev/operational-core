@@ -46,9 +46,10 @@ async function workbookFile(headers: string[], rows: unknown[][] = [], name = "p
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Plantilla");
 
-  sheet.addRow(headers);
+  const versioned = headers[0] === RECORD_ID_HEADER && !headers.includes("__record_updated_at");
+  sheet.addRow(versioned ? [headers[0], "__record_updated_at", ...headers.slice(1)] : headers);
   for (const row of rows) {
-    sheet.addRow(row);
+    sheet.addRow(versioned ? [row[0], row[0] ? "2026-01-01T00:00:00.000Z" : "", ...row.slice(1)] : row);
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
@@ -92,6 +93,7 @@ function existingRecord(
 ) {
   return {
     id,
+    updatedAt: new Date("2026-01-01T00:00:00.000Z"),
     displayName: id,
     values: values.map((value) => ({
       entityFieldId: String(value.entityFieldId),
@@ -295,6 +297,65 @@ describe("entity import structure and values", () => {
     await expect(parseExcelRows({ fields, file: await workbookFile(["", "Correo"]) })).rejects.toThrow(
       EntityImportUserError,
     );
+  });
+
+  it("accepts optional automatic columns between editable fields without shifting formatted text", async () => {
+    const fields = [field({ name: "Nombre" }), field({ id: "code", name: "Código" })];
+    const readOnlyFields = [field({ id: "auto", name: "Captura", type: "DATETIME" })];
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Datos");
+    sheet.addRow([RECORD_ID_HEADER, "Nombre", "Captura", "Código"]);
+    sheet.addRow(["record_1", "Ana", { formula: "1+1" }, 7]);
+    sheet.getCell("D2").numFmt = "0000";
+    const rows = await parseExcelRows({ fields, readOnlyFields, file: await excelFileFromWorkbook(workbook) });
+    expect(rows[0].recordId).toBe("record_1");
+    expect([...rows[0].valuesByHeader]).toEqual([["Nombre", "Ana"], ["Código", "0007"]]);
+    const traditional = await parseExcelRows({ fields, readOnlyFields, file: await workbookFile(["Nombre", "Código"], [["Ana", "0007"]]) });
+    expect([...traditional[0].valuesByHeader]).toEqual([...rows[0].valuesByHeader]);
+  });
+
+  it.each([
+    [["Nombre", "Captura", "Captura"], "Headers duplicados: Captura"],
+    [["Nombre", "Captura", "Desconocida"], "Columnas extra: Desconocida"],
+    [["Captura"], "Columnas faltantes: Nombre"],
+  ])("rejects incompatible structures even with recognized automatic fields: %j", async (headers, message) => {
+    await expect(parseExcelRows({
+      fields: [field({ name: "Nombre" })],
+      readOnlyFields: [field({ id: "auto", name: "Captura", type: "DATETIME" })],
+      file: await workbookFile(headers),
+    })).rejects.toThrow(message);
+  });
+
+  it("does not silently discard an unknown technical column", async () => {
+    await expect(parseExcelRows({
+      fields: [field({ name: "Nombre" })],
+      file: await workbookFile([RECORD_ID_HEADER, "__record_unknown_version", "Nombre"]),
+    })).rejects.toThrow("Columnas extra: __record_unknown_version");
+  });
+
+  it("allows legacy unversioned no-ops but requires a version for actual updates", async () => {
+    const fields = [field({ id: "name", name: "Nombre" })];
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Datos");
+    sheet.addRow([RECORD_ID_HEADER, "Nombre"]);
+    sheet.addRow(["record_1", "Ana"]);
+    const existing = existingRecord("record_1", [{ entityFieldId: "name", textValue: "Ana" }]);
+    const validate = async () => validateImportRows({ fields, rows: await parseExcelRows({ fields, file: await excelFileFromWorkbook(workbook) }), existingRecords: [existing] });
+    expect((await validate()).errors).toEqual([]);
+    sheet.getCell("B2").value = "Otra persona";
+    expect((await validate()).errors).toEqual([expect.objectContaining({ field: "__record_updated_at" })]);
+  });
+
+  it("rejects sparse empty headers and data outside the declared columns", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Datos");
+    sheet.getCell("A1").value = "Nombre";
+    sheet.getCell("C1").value = "Correo";
+    await expect(parseExcelRows({ fields: [field({ name: "Nombre" }), field({ id: "email", name: "Correo" })], file: await excelFileFromWorkbook(workbook) })).rejects.toThrow("encabezados vacíos");
+    sheet.getCell("C1").value = null;
+    sheet.getCell("A2").value = "Ana";
+    sheet.getCell("C2").value = "sin encabezado";
+    await expect(parseExcelRows({ fields: [field({ name: "Nombre" })], file: await excelFileFromWorkbook(workbook) })).rejects.toThrow("columnas sin encabezado");
   });
 
   it("reports missing headers with the worksheet that was read", async () => {
@@ -780,6 +841,19 @@ describe("entity import structure and values", () => {
     expect(result.validRows[0].values[0].dateValue?.toISOString()).toBe(
       "2026-01-21T00:00:00.000Z",
     );
+  });
+
+  it.each([false, true])("preserves DATE cells with Excel date1904=%s", async date1904 => {
+    const fields = [field({ id: "date", name: "Fecha", type: "DATE" })];
+    const workbook = new ExcelJS.Workbook();
+    workbook.properties.date1904 = date1904;
+    const sheet = workbook.addWorksheet("Datos");
+    sheet.addRow(["Fecha"]);
+    sheet.addRow([new Date("2026-12-14T00:00:00.000Z")]);
+    const rows = await parseExcelRows({ fields, file: await excelFileFromWorkbook(workbook) });
+    const result = await validateImportRows({ fields, rows });
+    expect(result.errors).toEqual([]);
+    expect(result.validRows[0].values[0].dateValue?.toISOString()).toBe("2026-12-14T00:00:00.000Z");
   });
 
   it("imports MONEY cells as clean numeric decimals", async () => {

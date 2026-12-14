@@ -1,8 +1,29 @@
-import { currentIntegerWriteEntity, integerReplacement, translateIntegerReplacement, IntegerReplacementError } from "./integer-field-replacement";
-import { lockEntityRecordForUpdate } from "./entity-record-write-lock";
+import {
+  ExcelCompatibilityError,
+  assertPortableExcelText,
+  excelXmlWithSafeUnicode,
+  encodeExcelText,
+  unsupportedExcelCodec,
+  buildExcelCompatibility,
+  excelFieldSemantics,
+  excelDefinitionFingerprint,
+  EXCEL_FIELD_BEHAVIOR,
+  RECORD_ID_HEADER,
+  RECORD_VERSION_HEADER,
+  ROUND_TRIP_SHEET,
+  writeRoundTripManifest,
+  readRoundTripManifest,
+  recordFingerprint,
+  recordIdentityNote,
+  sameExcelCell,
+  type RoundTripManifest,
+} from "./excel-round-trip";
+import { IntegerReplacementError, integerReplacementPairs, translateIntegerReplacement } from "./integer-field-replacement";
+import { lockEntityRecordsForUpdate } from "./entity-record-write-lock";
+import { formatPresentationDateTime, resolvePresentationTimeZone } from "./presentation-time-zone";
 import { captureTimeFieldIds, protectCaptureValues } from "./capture-time";
 import { assertRelationMutationCardinality } from "./relation-cardinality-write";
-import { assertGenericEntityWritesAllowed } from "./workflow-write-policy";
+import { assertGenericEntityWritesAllowed, lockWritePolicyTargets } from "./workflow-write-policy";
 import ExcelJS from "exceljs";
 import { Prisma, type EntityField, type EntityFieldType } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -11,7 +32,6 @@ import { buildValueChanges } from "./audit";
 import { dateOnlyInputValue, dateOnlyToUtcDate } from "./date-only";
 import {
   getEntityRecordIdsForSort,
-  deserializeEntityValue,
   getAuthorizedRecordEntityType,
   getRecordListFields,
 } from "./entity-records";
@@ -20,6 +40,7 @@ import {
   fieldInputName,
   getPrimaryDisplayField,
   getRelationConfig,
+  parseFieldConfig,
   getRecordDisplayNameWithRelations,
   isEmptySerializedValue,
   validateRelationInputs,
@@ -28,37 +49,16 @@ import {
   type RelationInput,
   type SerializedFieldValue,
 } from "./field-validation";
-import { orderEntityFields } from "./entity-field-order";
 import { ENTITY_IMPORT_LIMITS } from "./entity-import-limits";
 import { prisma } from "./prisma";
-import { formatPresentationDateTime, resolvePresentationTimeZone } from "./presentation-time-zone";
 
 export { ENTITY_IMPORT_LIMITS } from "./entity-import-limits";
-export const RECORD_ID_HEADER = "__record_id";
-export const RECORD_VERSION_HEADER = "__record_updated_at";
-const hasIntegerReplacement = (fields: {config: unknown}[]) => fields.some(f=>integerReplacement(f.config));
-const importDefinition = (fields: ImportField[]) => JSON.stringify(fields.map(f=>[f.id,f.key,f.type,f.required,f.updatedAt,f.config]));
+export { RECORD_ID_HEADER, RECORD_VERSION_HEADER } from "./excel-round-trip";
 export const RELATION_IMPORT_EXPORT_SEPARATOR = " | ";
 
-const tabularFieldTypes: EntityFieldType[] = [
-  "TEXT",
-  "TEXTAREA",
-  "EMAIL",
-  "PHONE",
-  "URL",
-  "INTEGER",
-  "DECIMAL",
-  "MONEY",
-  "BOOLEAN",
-  "DATE",
-  "DATETIME",
-  "TIME",
-  "SELECT",
-  "MULTISELECT",
-  "RELATION",
-];
-export const importableFieldTypes = new Set<EntityFieldType>(tabularFieldTypes);
-const exportableFieldTypes = new Set<EntityFieldType>(tabularFieldTypes);
+export const importableFieldTypes = new Set<EntityFieldType>(
+  (Object.keys(EXCEL_FIELD_BEHAVIOR) as EntityFieldType[]).filter(type => EXCEL_FIELD_BEHAVIOR[type].access === "EDITABLE"),
+);
 
 const structureErrorMessage =
   "La estructura del archivo no coincide con los campos actuales de esta entidad. Descarga una nueva plantilla e inténtalo nuevamente.";
@@ -93,8 +93,10 @@ export type EntityImportValidationResult = {
 type ParsedImportRow = {
   rowNumber: number;
   recordId: string | null;
-  expectedUpdatedAt?: string;
   valuesByHeader: Map<string, unknown>;
+  expectedUpdatedAt?: string;
+  baseline?: RoundTripManifest["records"][number];
+  editedFieldIds?: string[];
 };
 
 type ValidImportRow = {
@@ -103,6 +105,8 @@ type ValidImportRow = {
   values: SerializedFieldValue[];
   relations: RelationInput[];
   displayName: string;
+  editedFieldIds?: string[];
+  relationDisplayNames?: Record<string, string>;
 };
 
 type ImportPersistencePlan = {
@@ -114,6 +118,8 @@ type ImportPersistencePlan = {
   values: Prisma.EntityValueCreateManyInput[];
   updatedRecords: Array<{ id: string; displayName: string }>;
   updatedRecordIds: string[];
+  valueDeletes: Array<{ entityRecordId: string; entityFieldId: { in: string[] } }>;
+  relationDeletes: Array<{ sourceRecordId: string; sourceFieldId: { in: string[] } }>;
 };
 
 type RelationTargetMatch = {
@@ -145,7 +151,9 @@ export class EntityImportValidationError extends Error {
 }
 
 export function friendlyImportPersistenceError(error: unknown) {
+  if (error instanceof IntegerReplacementError || error instanceof ExcelCompatibilityError) return error.message;
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === "P2034") return "Los datos cambiaron durante la importación. No se escribió ninguna fila; vuelve a validar el archivo.";
     if (error.code === "P2002") {
       return "Los datos cambiaron desde la validación. Vuelve a validar el archivo.";
     }
@@ -186,46 +194,25 @@ export async function getEntityImportContext(
   }
 
   const automatic = await captureTimeFieldIds(prisma, entityTypeId);
-  const retiredSources = new Set(authorized.entityType.fields.flatMap(field => {
-    const replacement = integerReplacement(field.config);
-    return replacement ? [replacement.sourceFieldId] : [];
-  }));
-  const effectiveFields = authorized.entityType.fields.filter(field => !retiredSources.has(field.id));
-  const fields = effectiveFields.filter(field=>!automatic.includes(field.id)) as ImportField[];
-
-  assertEntityImportable(fields);
-
+  let compatibility: ReturnType<typeof buildExcelCompatibility<ImportField>>;
+  try { compatibility = buildExcelCompatibility(authorized.entityType.fields as ImportField[], automatic); }
+  catch (error) {
+    if (error instanceof ExcelCompatibilityError || error instanceof IntegerReplacementError) throw new EntityImportUserError(error.message);
+    throw error;
+  }
   return {
     ...authorized,
-    entityType: {...authorized.entityType, fields: effectiveFields},
-    importableFields: getImportableFields(fields),
+    importableFields: compatibility.editable,
+    readOnlyFields: compatibility.readOnly,
+    exportableFields: compatibility.exported,
+    automaticFieldIds: automatic,
+    compatibility,
   };
 }
 
 export function getImportableFields(fields: ImportField[]) {
-  return getTabularFields(fields, importableFieldTypes, "importables");
-}
-
-function getExportableFields(fields: ImportField[]) {
-  return getTabularFields(fields, exportableFieldTypes, "exportables");
-}
-
-function getTabularFields(fields: ImportField[], types: Set<EntityFieldType>, purpose: string) {
-  const selected = orderEntityFields(
-    fields.filter((field) => field.isActive && types.has(field.type)),
-  );
-  assertNoDuplicateFieldNames(selected, purpose);
-  return selected;
-}
-
-async function getEntityExportContext(contractId: string, entityTypeId: string, userId: string) {
-  const authorized = await getAuthorizedRecordEntityType(contractId, entityTypeId, userId);
-  if (!authorized) return null;
-  return {
-    ...authorized,
-    exportableFields: getExportableFields(authorized.entityType.fields as ImportField[]),
-    automaticFieldIds: new Set(await captureTimeFieldIds(prisma, entityTypeId)),
-  };
+  assertNoDuplicateFieldNames(fields.filter(field => field.isActive));
+  return buildExcelCompatibility(fields).editable;
 }
 
 export function assertEntityImportable(fields: ImportField[]) {
@@ -243,7 +230,7 @@ export async function generateEntityTemplate({
   const worksheet = workbook.addWorksheet(toExcelSheetName(entityName));
   const headers = fields.map((field) => field.name);
 
-  worksheet.addRow(headers);
+  worksheet.addRow(headers.map(encodeExcelText));
   worksheet.views = [{ state: "frozen", ySplit: 1 }];
   worksheet.autoFilter = {
     from: { row: 1, column: 1 },
@@ -276,7 +263,7 @@ export async function generateEntityExport({
   query?: string;
   userId: string;
 }) {
-  const context = await getEntityExportContext(contractId, entityTypeId, userId);
+  const context = await getEntityImportContext(contractId, entityTypeId, userId);
 
   if (!context) {
     return null;
@@ -285,10 +272,13 @@ export async function generateEntityExport({
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet(toExcelSheetName(context.entityType.name));
   const fields = context.exportableFields;
-  const presentationTimeZone = resolvePresentationTimeZone(context.contract.presentationTimeZone);
-  const versioned = hasIntegerReplacement(fields);
-  const offset = versioned ? 3 : 2;
-  const headers = [RECORD_ID_HEADER, ...(versioned ? [RECORD_VERSION_HEADER] : []), ...fields.map((field) => field.name)];
+  assertNoDuplicateFieldNames(fields);
+  const headers = [RECORD_ID_HEADER, RECORD_VERSION_HEADER, ...fields.map((field) => field.name)];
+  const manifest: RoundTripManifest = {
+    version: 1, contractId, entityTypeId,
+    fields: fields.map(field => ({ id: field.id, name: field.name, type: field.type, editable: context.importableFields.includes(field), semantics: excelFieldSemantics(field) })),
+    records: [],
+  };
   const orderedIds = await getEntityRecordIdsForSort({
     entityTypeId: context.entityType.id,
     fields: context.entityType.fields,
@@ -297,6 +287,7 @@ export async function generateEntityExport({
     sort,
     defaultConfig: context.entityType.recordListConfig,
   });
+  if (orderedIds.ids.length > ENTITY_IMPORT_LIMITS.maxRows) throw new EntityImportUserError(`La exportación supera ${ENTITY_IMPORT_LIMITS.maxRows} registros. Filtra los registros y expórtalos en lotes compatibles con importación.`);
   const records = await prisma.entityRecord.findMany({
     where: {
       id: { in: orderedIds.ids },
@@ -334,51 +325,61 @@ export async function generateEntityExport({
     return (recordOrder.get(first.id) ?? 0) - (recordOrder.get(second.id) ?? 0);
   });
 
-  worksheet.addRow(headers);
+  worksheet.addRow(headers.map(encodeExcelText));
   worksheet.views = [{ state: "frozen", ySplit: 1 }];
   worksheet.autoFilter = {
     from: { row: 1, column: 1 },
     to: { row: 1, column: headers.length },
   };
   worksheet.getRow(1).font = { bold: true };
-  if(versioned) worksheet.getRow(1).getCell(2).note="Versión del registro para comprobar ediciones. No la modifiques: si cambió en Core, descarga otra exportación.";
-  fields.forEach((field, index) => {
-    if (context.automaticFieldIds.has(field.id)) {
-      worksheet.getRow(1).getCell(index + offset).note =
-        "Campo automático de sólo lectura. Para importar cambios utiliza la plantilla de la entidad; esta columna no es importable.";
-    }
-  });
 
   for (const record of records) {
-    const row = worksheet.addRow([
-      record.id,
-      ...(versioned ? [record.updatedAt.toISOString()] : []),
-      ...fields.map((field) => {
-        const value = record.values.find((item) => item.entityFieldId === field.id);
-        const relationValue = (record.outgoingRelations ?? [])
-          .filter((relation) => relation.sourceFieldId === field.id)
-          .map((relation) => relation.targetRecord.displayName)
-          .join(RELATION_IMPORT_EXPORT_SEPARATOR);
-
-        return field.type === "RELATION" ? relationValue : value ? exportEntityValue(
-          field, value, context.automaticFieldIds.has(field.id) ? presentationTimeZone : undefined,
-        ) : "";
-      }),
-    ]);
-    fields.forEach((field, index) => {
-      if (field.type === "DATETIME" && context.automaticFieldIds.has(field.id)) {
-        const original = record.values.find(value => value.entityFieldId === field.id)?.dateValue;
-        if (original) row.getCell(index + offset).note = `Instante original UTC: ${original.toISOString()}`;
+    const cells = fields.map((field) => {
+      const value = record.values.find((item) => item.entityFieldId === field.id);
+      const relationValue = (record.outgoingRelations ?? [])
+        .filter((relation) => relation.sourceFieldId === field.id)
+        .map((relation) => relation.targetRecord.displayName)
+        .join(RELATION_IMPORT_EXPORT_SEPARATOR);
+      if (field.type === "RELATION") {
+        const names = (record.outgoingRelations ?? []).filter(relation => relation.sourceFieldId === field.id).map(relation => relation.targetRecord.displayName);
+        return names.some(name => name.includes("|") || name.startsWith("[") || name !== name.trim()) ? JSON.stringify(names) : relationValue;
+      }
+      if (!value) return "";
+      if (field.type === "DATETIME" && context.automaticFieldIds.includes(field.id)) {
+        return formatPresentationDateTime(value.dateValue, resolvePresentationTimeZone(context.contract.presentationTimeZone));
+      }
+      return exportEntityValue(field, value);
+    });
+    cells.forEach((cell, index) => {
+      if (typeof cell === "string") {
+        try { assertPortableExcelText(cell, fields[index].name); }
+        catch (error) { throw new EntityImportUserError((error as Error).message); }
       }
     });
+    const updatedAt = record.updatedAt.toISOString();
+    const row = worksheet.addRow([record.id, updatedAt, ...cells.map(cell => typeof cell === "string" ? encodeExcelText(cell) : cell)]);
+    row.getCell(2).note = "Versión del registro. No modificar.";
+    fields.forEach((field, index) => {
+      if (context.readOnlyFields.includes(field)) {
+        worksheet.getCell(1, index + 3).note = "Sólo lectura: los cambios en esta columna se ignoran al importar.";
+        const instant = record.values.find(value => value.entityFieldId === field.id)?.dateValue;
+        if (instant) row.getCell(index + 3).note = `Instante original UTC: ${instant.toISOString()}`;
+      }
+    });
+    const baseline = { id: record.id, updatedAt, fingerprint: recordFingerprint(record), cells };
+    row.getCell(1).note = recordIdentityNote(baseline);
+    manifest.records.push(baseline);
   }
+  writeRoundTripManifest(workbook, manifest);
 
   for (const [index, header] of headers.entries()) {
     worksheet.getColumn(index + 1).width = Math.min(Math.max(header.length + 4, 14), 42);
   }
 
+  const buffer = await workbook.xlsx.writeBuffer();
+  if (buffer.byteLength > ENTITY_IMPORT_LIMITS.maxFileSizeBytes) throw new EntityImportUserError("La exportación supera 5 MB. Filtra los registros y expórtalos en lotes compatibles con importación.");
   return {
-    buffer: await workbook.xlsx.writeBuffer(),
+    buffer,
     count: records.length,
     entityName: context.entityType.name,
   };
@@ -408,7 +409,9 @@ export async function validateImportFile({
   file,
   existingUniqueValues,
   existingRecords,
+  readOnlyFields = [],
 }: {
+  readOnlyFields?: ImportField[];
   contractId?: string;
   entityTypeId?: string;
   fields: ImportField[];
@@ -416,7 +419,7 @@ export async function validateImportFile({
   existingUniqueValues?: ExistingUniqueValuesProvider;
   existingRecords?: ExistingRecord[];
 }): Promise<EntityImportValidationResult> {
-  const rows = await parseExcelRows({ fields, file });
+  const rows = await parseExcelRows({ fields, file, readOnlyFields, contractId, entityTypeId });
   const recordsForValidation =
     existingRecords ?? (entityTypeId ? await getExistingImportRecords(entityTypeId, rows) : undefined);
   const validation = await validateImportRows({
@@ -459,46 +462,69 @@ export async function importEntityRecords({
   }
 
   await assertGenericEntityWritesAllowed(prisma, [context.entityType.id]);
-  const rows = await parseExcelRows({ fields: context.importableFields, file });
-  const existingRecords = await getExistingImportRecords(context.entityType.id, rows);
-  const validation = await validateImportRows({
+  const rows = await parseExcelRows({
     fields: context.importableFields,
-    rows,
-    existingRecords,
-    existingUniqueValues: (field) => getExistingUniqueValuesByRecord(context.entityType.id, field),
-    relationTargetLookup: (field, displayNames) =>
-      getRelationTargetsByDisplayName(context.contract.id, field, displayNames),
+    file,
+    contractId,
+    entityTypeId,
+    readOnlyFields: context.readOnlyFields,
   });
-
-  if (validation.errors.length > 0) {
-    throw new EntityImportValidationError(validation.errors);
-  }
-
-  const plan = buildImportPersistencePlan({
-    contractId: context.contract.id,
-    entityTypeId: context.entityType.id,
-    entityTypeName: context.entityType.name,
-    fields: context.entityType.fields,
-    existingRecords,
-    rows: validation.validRows,
-    userId,
-  });
-
   return prisma.$transaction(async (tx) => {
+    await lockWritePolicyTargets(tx, [entityTypeId], true);
     await assertGenericEntityWritesAllowed(tx, [context.entityType.id]);
-    const current=await currentIntegerWriteEntity(tx,contractId,entityTypeId);
-    // An activation may have happened after context/validation but before the write fence.
-    if(importDefinition(current.entity.fields as ImportField[])!==importDefinition(context.entityType.fields as ImportField[]))throw new IntegerReplacementError("FIELD_DEFINITION_CHANGED","La definición cambió durante la importación. Descarga la plantilla vigente y vuelve a validar; no se escribió ninguna fila.",409);
-    if(current.pairs.length){
-      for(const row of rows.filter(r=>r.recordId).sort((a,b)=>a.recordId!.localeCompare(b.recordId!))){
-        await lockEntityRecordForUpdate(tx,row.recordId!,entityTypeId);
-        const latest=await tx.entityRecord.findFirst({where:{id:row.recordId!,entityTypeId},include:{values:true}});
-        const validated=existingRecords.find(r=>r.id===row.recordId);
-        if(!latest || latest.updatedAt.toISOString()!==validated?.updatedAt?.toISOString())throw new IntegerReplacementError("FIELD_REPLACEMENT_CONFLICT","Un registro cambió después de validar el archivo. Descarga otra exportación y revisa los cambios; no se escribió ninguna fila.",409);
-        const raw=Object.fromEntries(context.importableFields.map(f=>[f.key,row.valuesByHeader.get(f.name)]));
-        translateIntegerReplacement(current.pairs,raw,latest,row.expectedUpdatedAt);
+    const current = await tx.entityType.findFirst({
+      where: { id: entityTypeId, contractId, isActive: true },
+      include: { fields: {
+        include: { options: true },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      } },
+    });
+    if (!current || excelDefinitionFingerprint(current.fields.filter(field => field.isActive)) !==
+        excelDefinitionFingerprint(context.entityType.fields as ImportField[])) {
+      throw new IntegerReplacementError("FIELD_DEFINITION_CHANGED", "La definición cambió durante la importación. Vuelve a validar; no se escribió ninguna fila.", 409);
+    }
+    const existingRows = rows.filter(row => row.recordId).sort((a, b) => a.recordId!.localeCompare(b.recordId!));
+    await lockEntityRecordsForUpdate(tx, existingRows.map(row => row.recordId!), entityTypeId);
+    const existingRecords = await getExistingImportRecords(context.entityType.id, rows, tx);
+    const validation = await validateImportRows({
+      fields: context.importableFields,
+      rows,
+      existingRecords,
+      existingUniqueValues: (field) => getExistingUniqueValuesByRecord(context.entityType.id, field, tx),
+      relationTargetLookup: (field, displayNames) =>
+        getRelationTargetsByDisplayName(context.contract.id, field, displayNames, tx),
+    });
+
+    if (validation.errors.length > 0) {
+      throw new EntityImportValidationError(validation.errors);
+    }
+
+    const primaryField = getPrimaryDisplayField(context.entityType.fields);
+    if (primaryField && !context.importableFields.some((field) => field.id === primaryField.id)) {
+      const existingById = new Map(existingRecords.map((record) => [record.id, record]));
+      for (const row of validation.validRows) {
+        const existing = row.recordId ? existingById.get(row.recordId) : undefined;
+        if (existing) row.displayName = existing.displayName;
       }
     }
+
+    const plan = buildImportPersistencePlan({
+      contractId: context.contract.id,
+      entityTypeId: context.entityType.id,
+      entityTypeName: context.entityType.name,
+      fields: context.importableFields,
+      existingRecords,
+      rows: validation.validRows,
+      userId,
+    });
+
+    const pairs = integerReplacementPairs(current.fields as Parameters<typeof integerReplacementPairs>[0]);
+    for (const row of rows.filter(row => row.recordId)) {
+      const existing = existingRecords.find(record => record.id === row.recordId);
+      const raw = Object.fromEntries(context.importableFields.map(field => [field.key, row.valuesByHeader.get(field.name)]));
+      if (existing?.updatedAt) translateIntegerReplacement(pairs, raw, { ...existing, updatedAt: existing.updatedAt }, row.expectedUpdatedAt);
+    }
+
     if (plan.records.length) await protectCaptureValues(tx,context.entityType.id,[]);
     const automatic = await captureTimeFieldIds(tx,context.entityType.id);
     if (context.importableFields.some(f=>automatic.includes(f.id))) throw new Error("La estructura del importador cambió; descarga una plantilla actualizada.");
@@ -513,23 +539,17 @@ export async function importEntityRecords({
       await updateRecordDisplayNames(tx, plan.updatedRecords);
     }
 
-    if (current.pairs.length && plan.updatedRecordIds.length) await tx.entityRecord.updateMany({where:{id:{in:plan.updatedRecordIds},entityTypeId},data:{updatedAt:new Date()}});
-    if (plan.updatedRecordIds.length > 0) {
-      await tx.entityValue.deleteMany({
-        where: {
-          entityRecordId: { in: plan.updatedRecordIds },
-          entityFieldId: { in: context.importableFields.map((field) => field.id) },
-        },
-      });
+    const valueDeletes = groupImportDeletes(plan.valueDeletes.map(where => ({ recordId: where.entityRecordId, fieldIds: where.entityFieldId.in })));
+    for (const deletion of valueDeletes) {
+      await tx.entityValue.deleteMany({ where: { entityRecordId: deletion.recordIds.length === 1 ? deletion.recordIds[0] : { in: deletion.recordIds }, entityFieldId: { in: deletion.fieldIds } } });
     }
-
-    if (plan.updatedRecordIds.length > 0 && plan.relationFieldIds.length > 0) {
-      await tx.entityRelation.deleteMany({
-        where: {
-          sourceRecordId: { in: plan.updatedRecordIds },
-          sourceFieldId: { in: plan.relationFieldIds },
-        },
-      });
+    const relationDeletes = groupImportDeletes(plan.relationDeletes.map(where => ({ recordId: where.sourceRecordId, fieldIds: where.sourceFieldId.in })));
+    for (const deletion of relationDeletes) {
+      await tx.entityRelation.deleteMany({ where: { sourceRecordId: deletion.recordIds.length === 1 ? deletion.recordIds[0] : { in: deletion.recordIds }, sourceFieldId: { in: deletion.fieldIds } } });
+    }
+    if (plan.updatedRecordIds.length) {
+      const updatedAt = new Date(Math.max(Date.now(), ...existingRecords.map(record => (record.updatedAt?.getTime() ?? 0) + 1)));
+      await tx.entityRecord.updateMany({ where: { id: { in: plan.updatedRecordIds }, entityTypeId }, data: { updatedAt } });
     }
 
     if (plan.records.length > 0) {
@@ -560,6 +580,27 @@ export async function importEntityRecords({
       createdCount: plan.records.length,
       updatedCount: plan.updatedRecordIds.length,
     };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 30000 });
+}
+
+function groupImportDeletes(deletions: Array<{ recordId: string; fieldIds: string[] }>) {
+  if (deletions.length < 2) return deletions.map(deletion => ({ recordIds: [deletion.recordId], fieldIds: deletion.fieldIds }));
+  const recordsByField = new Map<string, string[]>();
+  for (const deletion of deletions) {
+    for (const fieldId of deletion.fieldIds) {
+      const records = recordsByField.get(fieldId) ?? [];
+      records.push(deletion.recordId);
+      recordsByField.set(fieldId, records);
+    }
+  }
+  return [...recordsByField].map(([fieldId, recordIds]) => ({ fieldIds: [fieldId], recordIds }));
+}
+
+function changedImportRelations(existing: ExistingRecord | undefined, relations: RelationInput[]) {
+  return relations.filter(relation => {
+    if (!existing) return true;
+    const oldIds = (existing.outgoingRelations ?? []).filter(old => old.sourceFieldId === relation.fieldId).map(old => old.targetRecordId).sort();
+    return JSON.stringify(oldIds) !== JSON.stringify([...relation.targetRecordIds].sort());
   });
 }
 
@@ -587,6 +628,8 @@ export function buildImportPersistencePlan({
   const auditChanges: Prisma.AuditChangeCreateManyInput[] = [];
   const updatedRecords: Array<{ id: string; displayName: string }> = [];
   const updatedRecordIds: string[] = [];
+  const valueDeletes: ImportPersistencePlan["valueDeletes"] = [];
+  const relationDeletes: ImportPersistencePlan["relationDeletes"] = [];
   const existingById = new Map(existingRecords.map((record) => [record.id, record]));
   const relationFieldIds = fields.filter((field) => field.type === "RELATION").map((field) => field.id);
 
@@ -595,50 +638,30 @@ export function buildImportPersistencePlan({
     const auditEventId = randomUUID();
     const existingRecord = row.recordId ? existingById.get(row.recordId) : undefined;
 
+    const changes = buildValueChanges({ fields: fields.filter(field => field.type !== "RELATION"), oldValues: existingRecord?.values ?? [], newValues: row.values });
+    const changedValueIds = changes.map(change => change.entityFieldId!);
+    const changedRelations = changedImportRelations(existingRecord, row.relations ?? []);
+    if (existingRecord && changes.length === 0 && changedRelations.length === 0) continue;
+
     if (existingRecord) {
       updatedRecordIds.push(recordId);
-      if (existingRecord.displayName !== row.displayName) {
-        updatedRecords.push({ id: recordId, displayName: row.displayName });
-      }
+      if (existingRecord.displayName !== row.displayName) updatedRecords.push({ id: recordId, displayName: row.displayName });
+      if (changedValueIds.length) valueDeletes.push({ entityRecordId: recordId, entityFieldId: { in: changedValueIds } });
+      if (changedRelations.length) relationDeletes.push({ sourceRecordId: recordId, sourceFieldId: { in: changedRelations.map(relation => relation.fieldId) } });
     } else {
-      records.push({
-        id: recordId,
-        entityTypeId,
-        displayName: row.displayName,
-      });
+      records.push({ id: recordId, entityTypeId, displayName: row.displayName });
     }
-
-    for (const value of row.values.filter((item) => !isEmptySerializedValue(item))) {
-      values.push({
-        entityRecordId: recordId,
-        entityFieldId: value.fieldId,
-        textValue: value.textValue ?? null,
-        integerValue: value.integerValue ?? null,
-        decimalValue: value.decimalValue ?? null,
-        booleanValue: value.booleanValue ?? null,
-        dateValue: value.dateValue ?? null,
-        jsonValue: value.jsonValue ?? Prisma.JsonNull,
-      });
+    for (const value of row.values.filter(item => !isEmptySerializedValue(item) && (!existingRecord || changedValueIds.includes(item.fieldId)))) {
+      values.push({ entityRecordId: recordId, entityFieldId: value.fieldId,
+        textValue: value.textValue ?? null, integerValue: value.integerValue ?? null,
+        decimalValue: value.decimalValue ?? null, booleanValue: value.booleanValue ?? null,
+        dateValue: value.dateValue ?? null, jsonValue: value.jsonValue ?? Prisma.JsonNull });
     }
-
-    for (const relation of row.relations ?? []) {
-      for (const targetRecordId of relation.targetRecordIds) {
-        relations.push({
-          sourceRecordId: recordId,
-          sourceFieldId: relation.fieldId,
-          targetRecordId,
-        });
-      }
-    }
-
-    const changes = buildValueChanges({
-      fields,
-      oldValues: existingRecord?.values ?? [],
-      newValues: row.values,
-    });
-
-    if (existingRecord && changes.length === 0 && existingRecord.displayName === row.displayName) {
-      continue;
+    for (const relation of changedRelations) {
+      for (const targetRecordId of relation.targetRecordIds) relations.push({ sourceRecordId: recordId, sourceFieldId: relation.fieldId, targetRecordId });
+      changes.push({ entityFieldId: relation.fieldId, fieldName: fields.find(field => field.id === relation.fieldId)!.name,
+        oldValue: (existingRecord?.outgoingRelations ?? []).filter(old => old.sourceFieldId === relation.fieldId).map(old => ({ id: old.targetRecordId, displayName: old.targetRecord?.displayName ?? null })),
+        newValue: relation.targetRecordIds.map(id => ({ id, displayName: row.relationDisplayNames?.[id] ?? null })) });
     }
 
     auditEvents.push({
@@ -677,6 +700,8 @@ export function buildImportPersistencePlan({
     relations,
     updatedRecords,
     updatedRecordIds,
+    valueDeletes,
+    relationDeletes,
     values,
   };
 }
@@ -684,22 +709,47 @@ export function buildImportPersistencePlan({
 export async function parseExcelRows({
   fields,
   file,
+  contractId,
+  entityTypeId,
+  readOnlyFields = [],
 }: {
   fields: ImportField[];
   file: File;
+  readOnlyFields?: ImportField[];
+  contractId?: string;
+  entityTypeId?: string;
 }): Promise<ParsedImportRow[]> {
+  assertNoDuplicateFieldNames([...fields, ...readOnlyFields]);
   assertExcelFile(file);
 
   const workbook = new ExcelJS.Workbook();
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
-    await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    await workbook.xlsx.load(await excelXmlWithSafeUnicode(buffer) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   } catch {
     throw new EntityImportUserError(invalidExcelFileMessage);
   }
 
-  const selection = selectImportWorksheet(workbook, fields);
+  let manifest: RoundTripManifest | undefined;
+  try { manifest = readRoundTripManifest(workbook); }
+  catch (error) { throw new EntityImportUserError((error as Error).message); }
+  if (manifest && ((contractId && manifest.contractId !== contractId) || (entityTypeId && manifest.entityTypeId !== entityTypeId))) {
+    throw new EntityImportUserError("El Excel pertenece a otro contrato o entidad.");
+  }
+  const currentFields = [...fields, ...readOnlyFields];
+  const aliased = manifest?.fields.map(original => {
+    const current = currentFields.find(field => field.id === original.id);
+    if (!current || current.type !== original.type || (original.semantics && original.semantics !== excelFieldSemantics(current))) throw new EntityImportUserError(`Columna incompatible: ${original.name}. El campo fue eliminado, desactivado o cambió de tipo.`);
+    return { ...current, name: original.name };
+  });
+  if (manifest) {
+    const missing = fields.filter(field => (parseFieldConfig(field.config).validation.required ?? field.required) && !manifest!.fields.some(original => original.id === field.id));
+    if (missing.length) throw new EntityImportUserError(`Columnas faltantes: ${missing.map(field => field.name).join(", ")}. Se agregaron campos obligatorios; descarga otra exportación.`);
+  }
+  const parsedFields = aliased ? aliased.filter((field, index) => fields.some(current => current.id === field.id) && manifest!.fields[index].editable) : fields;
+  const parsedReadOnly = aliased ? aliased.filter(field => !parsedFields.includes(field)) : readOnlyFields;
+  const selection = selectImportWorksheet(workbook, parsedFields, parsedReadOnly);
   const worksheet = selection.worksheet;
 
   if (!worksheet) {
@@ -708,15 +758,20 @@ export async function parseExcelRows({
 
   const headerRow = worksheet.getRow(1);
   const headers = rowValues(headerRow).map(cellToHeader);
-  const hasRecordId = validateHeaders(headers, fields, worksheet.name);
-  const prefix = hasRecordId ? (headers[1]===RECORD_VERSION_HEADER ? 2 : 1) : 0;
+  const hasRecordId = validateHeaders(headers, parsedFields, worksheet.name, parsedReadOnly);
+  const hasVersion = hasRecordId && headers[1] === RECORD_VERSION_HEADER;
+  const prefix = hasRecordId ? (hasVersion ? 2 : 1) : 0;
   const fieldHeaders = headers.slice(prefix);
+  if (manifest && (!hasRecordId || !hasVersion)) throw new EntityImportUserError("Conserva las columnas __record_id y __record_updated_at de la exportación.");
 
   const rows: ParsedImportRow[] = [];
 
   for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
     const row = worksheet.getRow(rowNumber);
-    const values = importRowValues({ fields, hasRecordId, headers, row });
+    if (rowValues(row).slice(headers.length).some(value => value !== null && value !== undefined && value !== "")) {
+      throw new EntityImportUserError(`Fila ${rowNumber}: hay valores en columnas sin encabezado. Agrega encabezados válidos o elimina esas columnas.`);
+    }
+    const values = importRowValues({ fields: parsedFields, hasRecordId, headers, row });
     const recordId = hasRecordId ? String(values[0] ?? "").trim() : "";
     const fieldValues = values.slice(prefix);
 
@@ -730,28 +785,46 @@ export async function parseExcelRows({
       );
     }
 
-    rows.push({
-      rowNumber,
-      recordId: recordId || null,
-      ...(prefix===2 ? {expectedUpdatedAt:String(values[1]??"").trim()} : {}),
-      valuesByHeader: new Map(fieldHeaders.map((header, index) => [header, fieldValues[index]])),
+    const expectedUpdatedAt = hasVersion ? String(values[1] ?? "").trim() : undefined;
+    if (hasVersion && recordId && (!expectedUpdatedAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(expectedUpdatedAt) || !Number.isFinite(Date.parse(expectedUpdatedAt)))) throw new EntityImportUserError(`Fila ${rowNumber}: versión de registro vacía o inválida.`);
+    if (manifest && recordId && rows.some(row => row.recordId === recordId)) throw new EntityImportUserError(`Fila ${rowNumber}: el identificador está duplicado dentro del archivo.`);
+    const baseline = manifest?.records.find(record => record.id === recordId);
+    const note = row.getCell(1).note;
+    const noteText = typeof note === "string" ? note : note?.texts?.map(part => part.text).join("");
+    if (!manifest && noteText?.startsWith("OPCO record: ")) throw new EntityImportUserError("Faltan los metadatos firmados de esta exportación. No se reinterpretará como plantilla antigua; descarga otra exportación.");
+    if (manifest && recordId && !baseline) throw new EntityImportUserError(`Fila ${rowNumber}: el identificador no pertenece a esta exportación.`);
+    if (!recordId && (expectedUpdatedAt || noteText?.startsWith("OPCO record: "))) throw new EntityImportUserError(`Fila ${rowNumber}: falta __record_id; no se creará un duplicado del registro exportado.`);
+    if (baseline && noteText !== recordIdentityNote(baseline)) throw new EntityImportUserError(`Fila ${rowNumber}: el identificador original o su nota de identidad fue modificado. Conserva la identidad exportada.`);
+    if (baseline && expectedUpdatedAt !== baseline.updatedAt) throw new EntityImportUserError(`Fila ${rowNumber}: la versión original fue modificada.`);
+    const valuesByHeader = new Map<string, unknown>();
+    const editedFieldIds: string[] = [];
+    fieldHeaders.forEach((header, index) => {
+      const parsed = parsedFields.find(field => field.name === header);
+      if (!parsed) return;
+      const current = fields.find(field => field.id === parsed.id)!;
+      valuesByHeader.set(current.name, fieldValues[index]);
+      const baselineIndex = manifest?.fields.findIndex(field => field.id === current.id) ?? -1;
+      if (baseline && !sameExcelCell(fieldValues[index], baseline.cells[baselineIndex])) editedFieldIds.push(current.id);
     });
+    rows.push({ rowNumber, recordId: recordId || null, expectedUpdatedAt, baseline,
+      ...(baseline ? { editedFieldIds } : {}), valuesByHeader });
   }
 
   return rows;
 }
 
-function selectImportWorksheet(workbook: ExcelJS.Workbook, fields: ImportField[]) {
+function selectImportWorksheet(workbook: ExcelJS.Workbook, fields: ImportField[], readOnlyFields: ImportField[]) {
   if (workbook.worksheets.length === 0) {
     return {
       worksheet: null,
-      errorMessage: buildStructureErrorMessage([], fields, null),
+      errorMessage: buildStructureErrorMessage([], fields, null, readOnlyFields),
     };
   }
 
   for (const worksheet of workbook.worksheets) {
+    if (worksheet.name === ROUND_TRIP_SHEET) continue;
     const headers = rowValues(worksheet.getRow(1)).map(cellToHeader);
-    const validation = getHeaderValidation(headers, fields);
+    const validation = getHeaderValidation(headers, fields, readOnlyFields);
 
     if (validation.valid) {
       return { worksheet, errorMessage: null };
@@ -763,15 +836,16 @@ function selectImportWorksheet(workbook: ExcelJS.Workbook, fields: ImportField[]
 
   return {
     worksheet: null,
-    errorMessage: buildStructureErrorMessage(headers, fields, firstWorksheet.name),
+    errorMessage: buildStructureErrorMessage(headers, fields, firstWorksheet.name, readOnlyFields),
   };
 }
 
 export type ExistingUniqueValuesProvider = (field: ImportField) => Promise<Map<string, string> | Set<string>>;
 
-type ExistingRecord = {
+export type ExistingRecord = {
   id: string;
   updatedAt?: Date;
+  outgoingRelations?: Array<{ sourceFieldId: string; targetRecordId: string; targetRecord?: { displayName: string } }>;
   displayName: string;
   values: Array<{
     entityFieldId: string;
@@ -834,14 +908,15 @@ export async function validateImportRows({
       }
     }
 
+    const existing = recordId ? existingById.get(recordId) : undefined;
+    if (existing && ((row.expectedUpdatedAt && row.expectedUpdatedAt !== existing.updatedAt?.toISOString()) ||
+        (row.baseline && row.baseline.fingerprint !== recordFingerprint(existing)))) {
+      errors.push({ row: row.rowNumber, field: RECORD_VERSION_HEADER, message: "El registro cambió desde la exportación. Descarga otra exportación; no se sobrescribieron datos." });
+      continue;
+    }
+    const editedFields = row.editedFieldIds ? fields.filter(field => row.editedFieldIds!.includes(field.id)) : fields;
     try {
-      const existing=recordId ? existingById.get(recordId) : undefined;
-      if(existing)for(const field of fields.filter(f=>integerReplacement(f.config))){
-        const old=existing.values.find(v=>v.entityFieldId===field.id)?.integerValue??null;
-        const next=String(row.valuesByHeader.get(field.name)??"").trim();
-        if(next!==String(old??"") && (!row.expectedUpdatedAt || row.expectedUpdatedAt!==existing.updatedAt?.toISOString()))throw new FieldValidationError({[field.id]:["La cantidad cambió o el archivo no acredita su versión. Descarga una exportación actual antes de editarla."]});
-      }
-      for (const field of fields) {
+      for (const field of editedFields) {
         if (field.type === "RELATION") {
           continue;
         }
@@ -875,12 +950,37 @@ export async function validateImportRows({
       appendResolvedRelationValues({
         errors,
         fieldTargets: relationTargets,
-        fields,
+        fields: editedFields,
         formData,
         row,
       });
-      values = validateRecordValues({ fields, formData, mode: recordId ? "edit" : "create" });
-      relations = validateRelationInputs({ fields, formData });
+      values = validateRecordValues({ fields: editedFields, formData, mode: recordId ? "edit" : "create" });
+      for (const value of values) {
+        const field = editedFields.find(field => field.id === value.fieldId);
+        if (field && typeof value.textValue === "string") {
+          try { assertPortableExcelText(value.textValue, field.name); }
+          catch (error) { throw new FieldValidationError({ [field.id]: [(error as Error).message] }); }
+        }
+        if (field && value.decimalValue && (field.type === "DECIMAL" || field.type === "MONEY")) {
+          // EntityValue.decimalValue is PostgreSQL DECIMAL(20,6). Never let the DB round silently.
+          if (value.decimalValue.decimalPlaces() > 6 || value.decimalValue.abs().gte("100000000000000")) {
+            throw new FieldValidationError({ [field.id]: ["El valor debe tener como máximo 14 dígitos enteros y 6 decimales; no se redondeará automáticamente."] });
+          }
+        }
+      }
+      relations = validateRelationInputs({ fields: editedFields, formData });
+      if (existing && row.editedFieldIds) {
+        values = [
+          ...existing.values.filter(value => fields.some(field => field.id === value.entityFieldId) && !row.editedFieldIds!.includes(value.entityFieldId))
+            .map(value => ({ ...value, fieldId: value.entityFieldId, jsonValue: value.jsonValue ?? undefined })),
+          ...values,
+        ];
+        relations = [
+          ...fields.filter(field => field.type === "RELATION" && !row.editedFieldIds!.includes(field.id))
+            .map(field => ({ fieldId: field.id, targetRecordIds: (existing.outgoingRelations ?? []).filter(relation => relation.sourceFieldId === field.id).map(relation => relation.targetRecordId) })),
+          ...relations,
+        ];
+      }
     } catch (error) {
       if (error instanceof FieldValidationError) {
         for (const [fieldId, messages] of Object.entries(error.fieldErrors)) {
@@ -899,13 +999,27 @@ export async function validateImportRows({
       throw error;
     }
 
+    if (existing && !row.expectedUpdatedAt) {
+      const valueChanges = buildValueChanges({ fields, oldValues: existing.values, newValues: values });
+      const relationChanged = relations.some(relation => JSON.stringify([...relation.targetRecordIds].sort()) !== JSON.stringify((existing.outgoingRelations ?? []).filter(old => old.sourceFieldId === relation.fieldId).map(old => old.targetRecordId).sort()));
+      if (valueChanges.length || relationChanged) {
+        errors.push({ row: row.rowNumber, field: RECORD_VERSION_HEADER, message: "Para actualizar este registro se requiere su versión. Descarga una exportación actual; la plantilla tradicional sigue disponible para altas." });
+        continue;
+      }
+    }
     if (!errors.some((error) => error.row === row.rowNumber)) {
+      const primary = getPrimaryDisplayField(fields);
+      const primaryChanged = primary?.type === "RELATION"
+        ? changedImportRelations(existing, relations).some(relation => relation.fieldId === primary.id)
+        : buildValueChanges({ fields: primary ? [primary] : [], oldValues: existing?.values ?? [], newValues: values }).length > 0;
       candidateRows.push({
         rowNumber: row.rowNumber,
         recordId,
+        editedFieldIds: row.editedFieldIds,
+        relationDisplayNames: Object.fromEntries(Array.from(relationTargets.values()).flatMap(targets => Array.from(targets.values()).flat().map(target => [target.id, target.displayName]))),
         values,
         relations,
-        displayName: getImportRowDisplayName({
+        displayName: existing && !primaryChanged ? existing.displayName : getImportRowDisplayName({
           fieldTargets: relationTargets,
           fields,
           relations,
@@ -933,10 +1047,10 @@ export async function validateImportRows({
     }
 
     return count + buildValueChanges({
-      fields,
+      fields: fields.filter(field => field.type !== "RELATION"),
       oldValues: existingRecord.values,
       newValues: row.values,
-    }).length;
+    }).length + changedImportRelations(existingRecord, row.relations).length;
   }, 0);
 
   return { changeCount, errors, validRows };
@@ -953,15 +1067,15 @@ async function validateUniqueImportRows({
   fields: ImportField[];
   rows: ValidImportRow[];
 }) {
-  const updatedRecordIds = new Set(rows.map((row) => row.recordId).filter(Boolean));
-
   for (const field of fields.filter((item) => item.isUnique)) {
+    const updatedRecordIds = new Set(rows.filter(row => !row.editedFieldIds || row.editedFieldIds.includes(field.id)).map(row => row.recordId).filter(Boolean));
     const seen = new Map<string, ValidImportRow>();
     const existingBySignature = existingUniqueValues
       ? normalizeExistingUniqueValues(await existingUniqueValues(field))
       : new Map<string, string>();
 
     for (const row of rows) {
+      if (row.editedFieldIds && !row.editedFieldIds.includes(field.id)) continue;
       const value = row.values.find((item) => item.fieldId === field.id);
 
       if (!value || isEmptySerializedValue(value)) {
@@ -1066,7 +1180,7 @@ async function resolveImportRelationTargets({
     const displayNames = Array.from(
       new Set(
         rows.flatMap((row) =>
-          relationDisplayNamesFromCell(row.valuesByHeader.get(field.name)),
+          row.editedFieldIds && !row.editedFieldIds.includes(field.id) ? [] : relationDisplayNamesFromCell(row.valuesByHeader.get(field.name)),
         ),
       ),
     );
@@ -1078,7 +1192,7 @@ async function resolveImportRelationTargets({
 
     if (!relationTargetLookup) {
       for (const row of rows) {
-        if (relationDisplayNamesFromCell(row.valuesByHeader.get(field.name)).length > 0) {
+        if ((!row.editedFieldIds || row.editedFieldIds.includes(field.id)) && relationDisplayNamesFromCell(row.valuesByHeader.get(field.name)).length > 0) {
           errors.push({
             row: row.rowNumber,
             field: field.name,
@@ -1142,18 +1256,24 @@ function appendResolvedRelationValues({
   }
 }
 
+function parseLabelList(value: unknown, separator: RegExp): string[] {
+  const text = String(value).trim();
+  if (text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (Array.isArray(parsed) && parsed.every(item => typeof item === "string")) return parsed;
+    } catch { /* Legacy labels may start with a bracket. */ }
+  }
+  return text.split(separator).map(item => item.trim()).filter(Boolean);
+}
+
 function relationDisplayNamesFromCell(value: unknown) {
   if (isBlankCellValue(value)) {
     return [];
   }
 
   return Array.from(
-    new Set(
-      String(value)
-        .split(/\s*\|\s*/)
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
+    new Set(parseLabelList(value, /\s*\|\s*/)),
   );
 }
 
@@ -1161,6 +1281,7 @@ async function getRelationTargetsByDisplayName(
   contractId: string,
   field: ImportField,
   displayNames: string[],
+  client: Prisma.TransactionClient = prisma,
 ) {
   const config = getRelationConfig(field.config);
 
@@ -1168,7 +1289,7 @@ async function getRelationTargetsByDisplayName(
     return new Map<string, RelationTargetMatch[]>();
   }
 
-  const targets = await prisma.entityRecord.findMany({
+  const targets = await client.entityRecord.findMany({
     where: {
       displayName: { in: displayNames },
       entityType: {
@@ -1195,7 +1316,7 @@ async function getRelationTargetsByDisplayName(
   return byDisplayName;
 }
 
-function assertNoDuplicateFieldNames(fields: ImportField[], purpose = "importables") {
+function assertNoDuplicateFieldNames(fields: ImportField[]) {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
 
@@ -1209,7 +1330,7 @@ function assertNoDuplicateFieldNames(fields: ImportField[], purpose = "importabl
 
   if (duplicates.size > 0) {
     throw new EntityImportUserError(
-      `Existen campos ${purpose} con nombres duplicados: ${Array.from(duplicates).join(", ")}.`,
+      `Existen campos importables con nombres duplicados: ${Array.from(duplicates).join(", ")}.`,
     );
   }
 }
@@ -1226,21 +1347,27 @@ function assertExcelFile(file: File) {
   }
 }
 
-function validateHeaders(headers: string[], fields: ImportField[], worksheetName?: string) {
-  const validation = getHeaderValidation(headers, fields);
+function validateHeaders(
+  headers: string[],
+  fields: ImportField[],
+  worksheetName?: string,
+  readOnlyFields: ImportField[] = [],
+) {
+  const validation = getHeaderValidation(headers, fields, readOnlyFields);
 
   if (!validation.valid) {
-    throw new EntityImportUserError(buildStructureErrorMessage(headers, fields, worksheetName ?? null));
+    throw new EntityImportUserError(buildStructureErrorMessage(headers, fields, worksheetName ?? null, readOnlyFields));
   }
 
   return validation.hasRecordId;
 }
 
-function getHeaderValidation(headers: string[], fields: ImportField[]) {
+function getHeaderValidation(headers: string[], fields: ImportField[], readOnlyFields: ImportField[]) {
   const expectedHeaders = fields.map((field) => field.name);
   const hasRecordId = headers[0] === RECORD_ID_HEADER;
-  const versioned = hasRecordId && headers[1]===RECORD_VERSION_HEADER && hasIntegerReplacement(fields);
-  const comparableHeaders = hasRecordId ? headers.slice(versioned ? 2 : 1) : headers;
+  const comparableHeaders = (hasRecordId ? headers.slice(headers[1] === RECORD_VERSION_HEADER ? 2 : 1) : headers).filter(
+    (header) => !readOnlyFields.some((field) => field.name === header),
+  );
 
   if (headers.length === 0 || headers.some((header) => !header)) {
     return { valid: false, hasRecordId };
@@ -1262,11 +1389,17 @@ function getHeaderValidation(headers: string[], fields: ImportField[]) {
   return { valid: true, hasRecordId };
 }
 
-function buildStructureErrorMessage(headers: string[], fields: ImportField[], worksheetName: string | null) {
+function buildStructureErrorMessage(
+  headers: string[],
+  fields: ImportField[],
+  worksheetName: string | null,
+  readOnlyFields: ImportField[],
+) {
   const expectedHeaders = fields.map((field) => field.name);
   const hasRecordId = headers[0] === RECORD_ID_HEADER;
-  const versioned = hasRecordId && headers[1]===RECORD_VERSION_HEADER && hasIntegerReplacement(fields);
-  const comparableHeaders = hasRecordId ? headers.slice(versioned ? 2 : 1) : headers;
+  const comparableHeaders = (hasRecordId ? headers.slice(headers[1] === RECORD_VERSION_HEADER ? 2 : 1) : headers).filter(
+    (header) => !readOnlyFields.some((field) => field.name === header),
+  );
   const details: string[] = [];
 
   details.push(worksheetName ? `Hoja utilizada: "${worksheetName}".` : "No se encontró una hoja para importar.");
@@ -1294,7 +1427,6 @@ function buildStructureErrorMessage(headers: string[], fields: ImportField[], wo
 
   if (extraHeaders.length > 0) {
     details.push(`Columnas extra: ${extraHeaders.join(", ")}.`);
-    details.push("Las columnas adicionales no son importables. Si proceden de una exportación, usa la plantilla de importación; los campos automáticos son de sólo lectura.");
   }
 
   const sameHeaderSet =
@@ -1317,7 +1449,7 @@ function buildStructureErrorMessage(headers: string[], fields: ImportField[], wo
 function rowValues(row: ExcelJS.Row) {
   const values = Array.isArray(row.values) ? row.values.slice(1) : [];
 
-  return values;
+  return Array.from(values);
 }
 
 function cellToHeader(value: unknown) {
@@ -1335,10 +1467,9 @@ function importRowValues({
   headers: string[];
   row: ExcelJS.Row;
 }) {
-  return headers.map((_, index) => {
-    const prefix=hasRecordId ? (headers[1]===RECORD_VERSION_HEADER ? 2 : 1) : 0;
-    const fieldIndex = index - prefix;
-    const field = fieldIndex >= 0 ? fields[fieldIndex] : undefined;
+  return headers.map((header, index) => {
+    const field = fields.find(field => field.name === header);
+    if (!field && !(hasRecordId && (index === 0 || index === 1 && header === RECORD_VERSION_HEADER))) return "";
     const preserveText = field?.type === "TEXT" || field?.type === "TEXTAREA";
 
     return cellToImportValueFromCell(row.getCell(index + 1), preserveText);
@@ -1480,31 +1611,44 @@ function excelValueToFormValues(field: ImportField, value: unknown) {
     return [];
   }
 
-  switch (field.type) {
+  if (typeof value === "string") {
+    try { assertPortableExcelText(value, field.name); }
+    catch (error) { throw new FieldValidationError({ [field.id]: [(error as Error).message] }); }
+  }
+  const codec = EXCEL_FIELD_BEHAVIOR[field.type].codec;
+  switch (codec) {
     case "BOOLEAN":
       return [parseBooleanCell(value, field) ? "on" : "false"];
     case "DATE":
       return [parseDateCell(value, field, false)];
     case "DATETIME":
       return [parseDateCell(value, field, true)];
-    case "TIME":
+    case "TIME": {
+      if (value instanceof Date) return [value.toISOString().slice(11, 16)];
+      if (typeof value === "number" && value >= 0 && value < 1) {
+        const minutes = Math.round(value * 1440);
+        if (minutes < 1440) return [`${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`];
+      }
       return [String(value).trim()];
+    }
     case "SELECT":
       return [optionLabelToValue(field, String(value).trim())];
     case "MULTISELECT":
       return Array.from(
         new Set(
-          String(value)
-            .split(";")
-            .map((item) => item.trim())
-            .filter(Boolean)
-            .map((label) => optionLabelToValue(field, label)),
+          parseLabelList(value, /;/).map((label) => optionLabelToValue(field, label)),
         ),
       );
     case "RELATION":
       return relationDisplayNamesFromCell(value);
-    default:
+    case "TEXT":
+    case "INTEGER":
+    case "DECIMAL":
       return [String(value).trim()];
+    case "JSON_REFERENCE":
+      throw new EntityImportUserError(`La columna ${field.name} es de solo lectura.`);
+    default:
+      return unsupportedExcelCodec(codec);
   }
 }
 
@@ -1550,8 +1694,9 @@ function parseDateCell(value: unknown, field: ImportField, includeTime: boolean)
 }
 
 function optionLabelToValue(field: ImportField, label: string) {
-  const option = field.options.find((item) => item.isActive && item.label === label);
-
+  const matches = field.options.filter((item) => item.isActive && item.label === label);
+  if (matches.length > 1) throw new FieldValidationError({ [field.id]: [`La etiqueta “${label}” es ambigua para el campo ${field.name}.`] });
+  const option = matches[0];
   if (!option) {
     throw new FieldValidationError({
       [field.id]: [`La opción “${label}” no existe para el campo ${field.name}.`],
@@ -1561,59 +1706,42 @@ function optionLabelToValue(field: ImportField, label: string) {
   return option.value;
 }
 
-function exportEntityValue(
-  field: ImportField,
-  value: ExistingRecord["values"][number],
-  automaticTimeZone?: string,
-) {
-  if (field.type === "BOOLEAN" && value.booleanValue !== null) {
-    return value.booleanValue ? "Verdadero" : "Falso";
+function exportEntityValue(field: ImportField, value: ExistingRecord["values"][number]) {
+  const codec = EXCEL_FIELD_BEHAVIOR[field.type].codec;
+  switch (codec) {
+    case "TEXT":
+    case "TIME":
+      return value.textValue ?? "";
+    case "INTEGER":
+      return value.integerValue ?? "";
+    case "DECIMAL":
+      return value.decimalValue?.toString() ?? "";
+    case "BOOLEAN":
+      return value.booleanValue === null ? "" : value.booleanValue ? "Verdadero" : "Falso";
+    case "DATE":
+      return value.dateValue ? dateOnlyInputValue(value.dateValue) : "";
+    case "DATETIME":
+      return value.dateValue?.toISOString() ?? "";
+    case "SELECT":
+      return field.options.find(option => option.value === value.textValue)?.label ?? value.textValue ?? "";
+    case "MULTISELECT": {
+      if (!Array.isArray(value.jsonValue)) return "";
+      const labels = value.jsonValue.map(item => field.options.find(option => option.value === String(item))?.label ?? String(item));
+      return labels.some(label => label.includes(";") || label.startsWith("[") || label !== label.trim()) ? JSON.stringify(labels) : labels.join("; ");
+    }
+    case "JSON_REFERENCE":
+      return JSON.stringify(value.jsonValue ?? value.textValue ?? null);
+    case "RELATION":
+      throw new Error("Las relaciones Excel deben exportarse desde EntityRelation.");
+    default:
+      return unsupportedExcelCodec(codec);
   }
-
-  if (field.type === "INTEGER" && value.integerValue !== null) {
-    return value.integerValue;
-  }
-
-  if ((field.type === "DECIMAL" || field.type === "MONEY") && value.decimalValue !== null) {
-    return value.decimalValue.toString();
-  }
-
-  if (field.type === "DATE" && value.dateValue) {
-    return dateOnlyInputValue(value.dateValue);
-  }
-
-  if (field.type === "DATETIME" && value.dateValue) {
-    return automaticTimeZone === undefined ? value.dateValue.toISOString()
-      : formatPresentationDateTime(value.dateValue, automaticTimeZone);
-  }
-
-  if (field.type === "SELECT" && value.textValue) {
-    return field.options.find((option) => option.value === value.textValue)?.label ?? value.textValue;
-  }
-
-  if (field.type === "MULTISELECT" && Array.isArray(value.jsonValue)) {
-    return value.jsonValue
-      .map((item) => {
-        const optionValue = String(item);
-
-        return field.options.find((option) => option.value === optionValue)?.label ?? optionValue;
-      })
-      .join("; ");
-  }
-
-  return deserializeEntityValue({
-    ...value,
-    entityField: {
-      type: field.type,
-      config: field.config,
-      options: field.options,
-    },
-  });
 }
 
 async function getExistingImportRecords(
   entityTypeId: string,
   rows: ParsedImportRow[],
+  client: Prisma.TransactionClient = prisma,
 ): Promise<ExistingRecord[]> {
   const recordIds = Array.from(
     new Set(rows.map((row) => row.recordId).filter((recordId): recordId is string => Boolean(recordId))),
@@ -1623,7 +1751,7 @@ async function getExistingImportRecords(
     return [];
   }
 
-  return prisma.entityRecord.findMany({
+  return client.entityRecord.findMany({
     where: {
       id: { in: recordIds },
       entityTypeId,
@@ -1631,6 +1759,7 @@ async function getExistingImportRecords(
     select: {
       id: true,
       updatedAt: true,
+      outgoingRelations: { select: { sourceFieldId: true, targetRecordId: true, targetRecord: { select: { displayName: true } } } },
       displayName: true,
       values: {
         select: {
@@ -1670,8 +1799,8 @@ export async function getExistingUniqueValues(entityTypeId: string, field: Impor
   return new Set(values.keys());
 }
 
-export async function getExistingUniqueValuesByRecord(entityTypeId: string, field: ImportField) {
-  const values = await prisma.entityValue.findMany({
+export async function getExistingUniqueValuesByRecord(entityTypeId: string, field: ImportField, client: Prisma.TransactionClient = prisma) {
+  const values = await client.entityValue.findMany({
     where: {
       entityFieldId: field.id,
       entityRecord: {
@@ -1715,7 +1844,7 @@ function uniqueValueSignature(value: SerializedFieldValue | {
 }
 
 function toExcelSheetName(name: string) {
-  const clean = name.replace(/[\\/*?:[\]]/g, " ").trim() || "Plantilla";
+  const clean = name.replace(/[\\/*?:[\]]/g, " ").trim().replace(/^'+|'+$/g, "") || "Plantilla";
 
-  return clean.slice(0, 31);
+  return (clean.toLowerCase() === ROUND_TRIP_SHEET.toLowerCase() ? "Datos" : clean).slice(0, 31);
 }

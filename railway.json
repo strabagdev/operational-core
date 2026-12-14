@@ -1,6 +1,11 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "deploy": {
-    "preDeployCommand": ["npm run db:migrate:deploy"]
+    "preDeployCommand": [
+      "npm run db:migrate:deploy"
+    ]
+  },
+  "build": {
+    "buildCommand": "npm run prisma:generate && npm run build:webpack"
   }
 }

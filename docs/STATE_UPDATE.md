@@ -1098,7 +1098,7 @@ El contrato de lectura y ACK incluye `captureTime:{version:1,fieldId,timeZone,va
 
 Pendientes antiguos sin captura se conservan para revisión explícita, con su clave y datos; no se les asigna la hora de sincronización. Los idempotency receipts completados siguen siendo reejecutables. No hay migraciones de BD, nueva cola, cambios de identidad, política de repetición ni motor de sync.
 
-Las altas por editor/API/import genéricos de un destino con captura automática requieren un workflow compatible. Las actualizaciones de otros campos conservan el DATETIME y siguen sus permisos/versiones habituales; intentar modificar/eliminar el valor automático falla CAPTURE_TIME_IMMUTABLE. El importador no lo expone. Otros workflows no pueden eludir esta protección. Desactivar una AppView no desprotege su historial. El campo vinculado no puede desactivarse ni cambiar a un rol incompatible.
+Las altas por editor/API/import genéricos de un destino con captura automática requieren un workflow compatible. Las actualizaciones de otros campos conservan el DATETIME y siguen sus permisos/versiones habituales; intentar modificar/eliminar el valor automático falla CAPTURE_TIME_IMMUTABLE. La plantilla de importación no lo expone; la exportación lo incluye como columna de consulta y el contrato Excel Round-Trip ignora sus cambios, preservando el valor original y la auditoría. Véase PCORE-010-basic-excel-import.md. Otros workflows no pueden eludir esta protección. Desactivar una AppView no desprotege su historial. El campo vinculado no puede desactivarse ni cambiar a un rol incompatible.
 
 Attendance ordena sus registros por el DATETIME acreditado, descendente, con desempate por identidad, sin usarlo como identidad. PANEL conserva sus ordenamientos configurables; una columna DATETIME puede configurar `captureTime:{timeZone,operationalDateFieldId?}` para presentación compacta y detalle. Requiere la capacidad aditiva PANEL `capture-time-v1`; el guard existente rechaza/proyecta consumidores incompatibles. Los valores y los cálculos no se alteran.
 
@@ -1109,3 +1109,13 @@ Definición Attendance opcional, DATE automático/manual, franjas SELECT sin sus
 PANEL vinculado: [OPERATIONAL_CALENDAR.md](./OPERATIONAL_CALENDAR.md). Transporte único
 eventOccurredAt y ruta versionada; pendientes conservados. Sin migración, publicación ni
 configuración productiva. Activación captureTime sigue pendiente.
+
+
+### Excel confirmation hardening — final round-trip audit
+
+Excel confirmation retains existing workflow writer/capture guards and never writes automatic
+values. It now uses a single ordered batch of record locks and field-grouped delta deletions in
+the serializable transaction (30-second timeout). Missing signed metadata on an identified OPCO
+export is an error, not an implicit legacy fallback. Real PostgreSQL races cover competing updates
+and competing unique-value creations; real LibreOffice cases cover managed-value preservation.
+See EXCEL_ROUND_TRIP_AUDIT.md for evidence and remaining release prerequisites.

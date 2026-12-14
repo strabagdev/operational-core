@@ -93,3 +93,14 @@ git diff --check
 ```
 
 No inventar comandos alternativos si estos existen en el repo.
+
+# Excel Round-Trip — regla permanente
+
+- Todo Excel exportado exitosamente debe poder reimportarse tras editar campos editables si estructura, versiones y permisos siguen siendo compatibles.
+- Leer `docs/PCORE-010-basic-excel-import.md` antes de modificar campos, codecs o flujos Excel.
+- Exportación, plantilla, preview y confirmación comparten `src/lib/excel-round-trip.ts`; no crear listas ni excepciones por entidad.
+- Todo tipo de campo nuevo y proveedor automático/calculado/solo lectura debe declarar su política explícita y pruebas de round-trip.
+- Preservar identidades, versiones, relaciones y valores no editados; ignorar las celdas gestionadas sin reescribirlas.
+- Una reimportación idéntica no escribe ni cambia versiones ni genera auditoría. Una edición persiste solo diferencias reales y rechaza concurrencia obsoleta.
+- Mantener plantillas existentes, validaciones, permisos y atomicidad; rechazar columnas desconocidas/ambiguas con diagnóstico.
+- Mantener pruebas permanentes de estructura, tipos, no-op, deltas y concurrencia; PostgreSQL de prueba debe ser local, desechable y limpiarse.

@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated fictitious Excel acceptance artifacts (reproducible by tests)
+/artifacts/excel-acceptance/

@@ -339,3 +339,33 @@ Railway preDeploy executes prisma migrate deploy, so a future push must explicit
 approval of this migration. No production migration/configuration is authorized by the local
 review. Keep the additive column on code rollback; never rewrite records or restore storage.
 Full scope: [CONTRACT_PRESENTATION_TIME_ZONE.md](./CONTRACT_PRESENTATION_TIME_ZONE.md).
+
+## Excel Round-Trip — build y firma en Railway
+
+Cierre técnico 2026-12-14: inspección read-only del proyecto Operational Core, servicio OPCO
+Web v1, ambiente production. Fuente `strabagdev/operational-core`, rama main, builder RAILPACK
+V3; predeploy `npm run db:migrate:deploy`; sin cambios remotos pendientes. No se modificó
+configuración remota ni se lanzó despliegue. La configuración inspeccionada no tenía override
+de build. `railway.json` ahora explicita **para la próxima publicación**:
+
+```text
+npm run prisma:generate && npm run build:webpack
+```
+
+Así la futura compilación usa el mismo webpack validado localmente; no depender del Turbopack
+predeterminado de `npm run build`. Se mantiene intacto `deploy.preDeployCommand` con
+`prisma migrate deploy`. `next.config.ts` carga PDFKit nativamente; sus fuentes de informes
+figuran en las trazas de build. Next/font aún necesita acceso a Google Fonts o caché de build.
+
+El servicio tiene definidas `AUTH_SECRET`, `API_AUTH_SECRET`, `AUTH_URL` y `DATABASE_URL`.
+La lectura OAuth devuelve nombres, no valores: presencia verificada; contenido, entropía y
+estabilidad histórica no verificables por este conector. No se solicitaron ni imprimieron
+secretos. La firma Excel utiliza exclusivamente `AUTH_SECRET`, con separación de dominio
+`opco-excel-v1`; no requiere una variable nueva. Mantener el mismo secreto en todas las
+réplicas y entre exportación/importación. Su rotación invalida firmas de archivos anteriores
+y exige nueva exportación; no recrearlo ni reemplazarlo por claves de CI/aceptación.
+`API_AUTH_SECRET` sigue siendo independiente para autenticación API, no para firmar Excel.
+
+La configuración como código sólo entrará en vigor cuando se publique y despliegue la rama.
+Este cierre no prueba una nueva imagen Railpack desplegada ni certifica otros canales de Excel.
+Inventario y veredicto: [EXCEL_ROUND_TRIP_CLOSURE.md](EXCEL_ROUND_TRIP_CLOSURE.md).

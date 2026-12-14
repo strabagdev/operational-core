@@ -402,6 +402,7 @@ export async function importEntityRecordsAction(
         contractId: context.contract.id,
         entityTypeId: context.entityType.id,
         fields: context.importableFields,
+        readOnlyFields: context.readOnlyFields,
         file,
         existingUniqueValues: (field) => getExistingUniqueValuesByRecord(context.entityType.id, field),
       });
@@ -463,6 +464,7 @@ export async function importEntityRecordsAction(
 }
 
 function importSuccessMessage(createdCount: number, updatedCount: number) {
+  if (createdCount === 0 && updatedCount === 0) return "Archivo importado sin cambios. No se modificaron registros.";
   if (createdCount > 0 && updatedCount > 0) {
     return `${createdCount} registros creados y ${updatedCount} actualizados correctamente.`;
   }
