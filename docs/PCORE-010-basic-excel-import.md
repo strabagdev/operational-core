@@ -95,6 +95,31 @@ sets, advances the record version and audits the actual scalar/relation changes.
 including inactive historical fields, keep their original database ids and values. Creation remains
 batched; confirmation is all-or-nothing, and unknown ids never fall back to creation.
 
+## Preview counters and confirmation
+
+The Web preview displays five record counters, using the same `compareImportRow` canonical
+scalar/relation delta as `buildImportPersistencePlan`, never counting every ID as an update:
+
+- **Registros leídos**: data rows parsed (excluding header and blank rows).
+- **Nuevos**: valid rows without an existing identity.
+- **Actualizaciones reales**: valid existing rows with at least one persisted scalar/relation difference.
+- **Sin cambios**: valid existing rows with no persisted difference, including equivalent decimal,
+  datetime or relation ordering and ignored automatic/calculated/read-only edits.
+- **Errores**: distinct invalid rows, regardless of how many field errors each row contains.
+
+For row-level validation, `rowsRead = createRows + updateRows + unchangedRows + errorRows`.
+The first three categories exclude invalid rows. For a mixed file with errors these describe the
+valid proposal only: the entire confirmation remains blocked and persists nothing until the file
+is corrected. Structural/file errors continue to show a diagnostic, not invented row counts.
+`changeCount` remains an internal field-difference diagnostic; it is not the count of updated records.
+
+A valid file with zero creates/updates displays **No hay cambios que importar.** and disables
+confirmation. Choosing a different file invalidates the summary and requires validation again;
+file selection is disabled while a request is pending. The existing five-card layout is retained.
+The confirmation backend remains safely idempotent for older/direct clients sending a no-op.
+Preview is advisory: confirmation recomputes against current data, versions, permissions and
+policies inside the existing transaction; it never trusts preview counters to authorize writes.
+
 ## Concurrency and validation
 
 Confirmation uses one serializable transaction. It takes the shared entity metadata fence

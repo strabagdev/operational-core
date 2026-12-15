@@ -72,6 +72,7 @@ export function ImportRecordsSheet({
     }
 
     const intent = formData.get("intent") === "import" ? "import" : "validate";
+    if (intent === "import" && !canConfirmImport(state)) return;
 
     startTransition(async () => {
       const nextState = await settleImportRequest({
@@ -148,6 +149,8 @@ export function ImportRecordsSheet({
                     accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1 file:text-sm file:font-medium"
                     name="file"
+                    disabled={pending}
+                    onChange={() => setState(initialState)}
                     required
                     type="file"
                   />
@@ -176,11 +179,11 @@ export function ImportRecordsSheet({
 
                 {summary ? (
                   <div className="grid gap-2 rounded-md border border-border p-3 text-sm sm:grid-cols-5">
-                    <SummaryItem label="Filas leídas" value={summary[0].value} />
+                    <SummaryItem label="Registros leídos" value={summary[0].value} />
                     <SummaryItem label="Nuevos" value={summary[1].value} />
-                    <SummaryItem label="Actualizaciones" value={summary[2].value} />
-                    <SummaryItem label="Cambios" value={summary[3].value} />
-                    <SummaryItem label="Con errores" value={summary[4].value} />
+                    <SummaryItem label="Actualizaciones reales" value={summary[2].value} />
+                    <SummaryItem label="Sin cambios" value={summary[3].value} />
+                    <SummaryItem label="Errores" value={summary[4].value} />
                   </div>
                 ) : null}
 
@@ -213,7 +216,7 @@ export function ImportRecordsSheet({
                 Cerrar
               </Button>
               <ImportButtons
-                createdCount={state.createdCount ?? state.validRows ?? 0}
+                createdCount={state.createdCount ?? 0}
                 isPending={pending}
                 isValid={isValid}
                 updatedCount={state.updatedCount ?? 0}
@@ -238,11 +241,11 @@ export function importValidationSummary(
   return state.rowsRead === undefined
     ? null
     : [
-        { label: "Filas leídas", value: state.rowsRead },
-        { label: "Nuevos", value: state.createdCount ?? state.validRows ?? 0 },
-        { label: "Actualizaciones", value: state.updatedCount ?? 0 },
-        { label: "Cambios", value: state.changeCount ?? 0 },
-        { label: "Con errores", value: state.errorRows ?? 0 },
+        { label: "Registros leídos", value: state.rowsRead },
+        { label: "Nuevos", value: state.createdCount ?? 0 },
+        { label: "Actualizaciones reales", value: state.updatedCount ?? 0 },
+        { label: "Sin cambios", value: state.unchangedCount ?? 0 },
+        { label: "Errores", value: state.errorRows ?? 0 },
       ];
 }
 
@@ -299,7 +302,12 @@ function SummaryItem({ label, value }: { label: string; value: number }) {
   );
 }
 
-function ImportButtons({
+export function canConfirmImport(state: ImportEntityRecordsActionState) {
+  return state.status === "valid" && (state.errorRows ?? 0) === 0 &&
+    (state.createdCount ?? 0) + (state.updatedCount ?? 0) > 0;
+}
+
+export function ImportButtons({
   createdCount,
   isPending,
   isValid,
@@ -311,8 +319,8 @@ function ImportButtons({
   updatedCount: number;
 }) {
   return isValid ? (
-    <Button disabled={isPending} name="intent" type="submit" value="import">
-      {isPending ? "Importando registros..." : importButtonLabel(createdCount, updatedCount)}
+    <Button disabled={isPending || createdCount + updatedCount === 0} name="intent" type="submit" value="import">
+      {isPending ? "Importando registros..." : createdCount + updatedCount === 0 ? "Sin cambios que importar" : importButtonLabel(createdCount, updatedCount)}
     </Button>
   ) : (
     <Button disabled={isPending} name="intent" type="submit" value="validate">

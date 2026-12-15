@@ -33,6 +33,7 @@ export type ImportEntityRecordsActionState = {
   importedCount?: number;
   createdCount?: number;
   updatedCount?: number;
+  unchangedCount?: number;
   changeCount?: number;
 };
 
@@ -413,11 +414,14 @@ export async function importEntityRecordsAction(
         validRows: result.validRows,
         createdCount: result.createRows,
         updatedCount: result.updateRows,
+        unchangedCount: result.unchangedRows,
         changeCount: result.changeCount,
         errorRows: result.errorRows,
         errors: result.errors,
         message: result.success
-          ? "Archivo validado correctamente."
+          ? result.createRows + result.updateRows === 0
+            ? "No hay cambios que importar."
+            : "Archivo validado correctamente."
           : "Corrige los errores antes de importar.",
       };
     }
@@ -436,6 +440,7 @@ export async function importEntityRecordsAction(
       importedCount: result.importedCount,
       createdCount: result.createdCount,
       updatedCount: result.updatedCount,
+      unchangedCount: result.importedCount - result.createdCount - result.updatedCount,
       rowsRead: result.importedCount,
       validRows: result.importedCount,
       errorRows: 0,

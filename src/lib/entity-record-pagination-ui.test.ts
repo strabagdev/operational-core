@@ -221,9 +221,10 @@ describe("entity record pagination UI", () => {
     expect(recordsPageSource).toContain('params.set("dir", sort.direction)');
   });
 
-  it("shows create/update counts in the Excel import preview", () => {
-    expect(importSheetSource).toContain('label="Nuevos"');
-    expect(importSheetSource).toContain('label="Actualizaciones"');
+  it("shows the five record indicators in the Excel import preview", () => {
+    for (const label of ['Registros leídos', 'Nuevos', 'Actualizaciones reales', 'Sin cambios', 'Errores']) {
+      expect(importSheetSource).toContain(`label="${label}"`);
+    }
     expect(importSheetSource).toContain("importButtonLabel");
   });
 

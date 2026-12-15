@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Prisma, type EntityFieldType } from "@prisma/client";
 import { prisma } from "./prisma";
 import { ROUND_TRIP_SHEET } from "./excel-round-trip";
-import { generateEntityExport, importEntityRecords } from "./entity-import";
+import { generateEntityExport, getEntityImportContext, importEntityRecords, validateImportFile } from "./entity-import";
 
 const suite = process.env.EXCEL_ROUND_TRIP_PG === "1" ? describe.sequential : describe.skip;
 const prefix = `excel_round_trip_${randomUUID().slice(0, 8)}`;
@@ -69,9 +69,55 @@ suite("Excel round-trip on disposable PostgreSQL", () => {
     return { entityId, fields, recordId, workbook, file, run, read };
   }
 
+  async function preview(entityId: string, file: File) {
+    const context = await getEntityImportContext(id("contract"), entityId, id("user"));
+    return validateImportFile({ contractId: id("contract"), entityTypeId: entityId,
+      fields: context!.importableFields, readOnlyFields: context!.readOnlyFields, file });
+  }
+
+  it.each([false, true])("preview and persistence agree on mixed create/update/unchanged/error rows (invalid: %s)", async invalid => {
+    const f = await fixture();
+    const editableId = `${f.entityId}_editable`;
+    await prisma.entityRecord.create({ data: { id: editableId, entityTypeId: f.entityId, displayName: "Editable",
+      values: { create: [
+        { entityFieldId: f.fields[0].id, textValue: "Editable" },
+        { entityFieldId: f.fields[1].id, decimalValue: new Prisma.Decimal("20.5") },
+        { entityFieldId: f.fields[2].id, integerValue: 42 },
+      ] } } });
+    const before = await prisma.entityRecord.findMany({ where: { entityTypeId: f.entityId }, orderBy: { id: "asc" }, include: { values: { orderBy: { entityFieldId: "asc" } } } });
+    const exported = await generateEntityExport({ contractId: id("contract"), entityTypeId: f.entityId, userId: id("user") });
+    await f.workbook.xlsx.load(exported!.buffer as never);
+    const sheet = f.workbook.worksheets[0];
+    sheet.eachRow(row => { if (row.getCell(1).value === editableId) { row.getCell(3).value = "Edited"; row.getCell(4).value = "21.25"; } });
+    sheet.addRow(["", "", "New", "3.5", 999]);
+    if (invalid) sheet.addRow(["", "", "Invalid", "not-a-number", ""]);
+    const result = await preview(f.entityId, await f.file());
+    expect(result).toMatchObject({ success: !invalid, rowsRead: invalid ? 4 : 3,
+      validRows: 3, createRows: 1, updateRows: 1, unchangedRows: 1, errorRows: invalid ? 1 : 0, changeCount: 2 });
+    if (invalid) {
+      await expect(f.run()).rejects.toThrow("Corrige los errores");
+      expect(await prisma.entityRecord.findMany({ where: { entityTypeId: f.entityId }, orderBy: { id: "asc" }, include: { values: { orderBy: { entityFieldId: "asc" } } } })).toEqual(before);
+      expect(await prisma.auditEvent.count({ where: { entityTypeId: f.entityId } })).toBe(0);
+    } else {
+      expect(await f.run()).toEqual({ createdCount: result.createRows, updatedCount: result.updateRows, importedCount: result.validRows });
+      const after = await prisma.entityRecord.findMany({ where: { entityTypeId: f.entityId }, orderBy: { id: "asc" }, include: { values: { orderBy: { entityFieldId: "asc" } } } });
+      expect(after).toHaveLength(3);
+      expect(after.find(row => row.id === f.recordId)).toEqual(before.find(row => row.id === f.recordId));
+      expect(after.find(row => row.id === editableId)!.values.filter(value => ![f.fields[0].id, f.fields[1].id].includes(value.entityFieldId))).toEqual(before.find(row => row.id === editableId)!.values.filter(value => ![f.fields[0].id, f.fields[1].id].includes(value.entityFieldId)));
+      expect(await prisma.auditEvent.count({ where: { entityTypeId: f.entityId } })).toBe(2);
+      expect(await prisma.auditChange.count({ where: { auditEvent: { entityTypeId: f.entityId } } })).toBe(4);
+      const fresh = await generateEntityExport({ contractId: id("contract"), entityTypeId: f.entityId, userId: id("user") });
+      await f.workbook.xlsx.load(fresh!.buffer as never);
+      expect(await preview(f.entityId, await f.file())).toMatchObject({ createRows: 0, updateRows: 0, unchangedRows: 3 });
+      expect((await f.run())?.updatedCount).toBe(0);
+      expect(await prisma.auditEvent.count({ where: { entityTypeId: f.entityId } })).toBe(2);
+    }
+  });
+
   it("an untouched export preserves record versions, EAV IDs, values and audit counts", async () => {
     const f = await fixture();
     const before = await f.read();
+    expect(await preview(f.entityId, await f.file())).toMatchObject({ createRows: 0, updateRows: 0, unchangedRows: 1, rowsRead: 1 });
     expect(await f.run()).toEqual({ createdCount: 0, updatedCount: 0, importedCount: 1 });
     expect(await f.read()).toEqual(before);
     expect(await prisma.auditEvent.count({ where: { entityRecordId: f.recordId } })).toBe(0);
@@ -101,6 +147,7 @@ suite("Excel round-trip on disposable PostgreSQL", () => {
     await prisma.entityValue.updateMany({ where: { entityRecordId: f.recordId, entityFieldId: f.fields[1].id }, data: { decimalValue: 987 } });
     const concurrent = await f.read();
     f.workbook.worksheets[0].getCell("C2").value = "Stale";
+    expect(await preview(f.entityId, await f.file())).toMatchObject({ success: false, updateRows: 0, unchangedRows: 0, errorRows: 1 });
     await expect(f.run()).rejects.toThrow("Corrige los errores");
     expect(await f.read()).toEqual(concurrent);
     expect(await prisma.auditEvent.count({ where: { entityRecordId: f.recordId } })).toBe(0);

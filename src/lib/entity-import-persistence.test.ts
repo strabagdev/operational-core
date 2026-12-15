@@ -40,24 +40,26 @@ const transaction = vi.mocked(prisma.$transaction);
 const entityRecordFindMany = vi.mocked(prisma.entityRecord.findMany);
 const queryRaw = vi.mocked(prisma.$queryRaw);
 
-function importField(overrides: Record<string, unknown> = {}) {
+type TestImportField = Parameters<typeof validateImportFile>[0]["fields"][number];
+
+function importField(overrides: Record<string, unknown> = {}): TestImportField {
   return {
     id: String(overrides.id ?? "field_name"),
     entityTypeId: "entity_1",
     name: String(overrides.name ?? "Nombre"),
     key: String(overrides.key ?? "nombre"),
     description: null,
-    type: overrides.type ?? "TEXT",
+    type: (overrides.type ?? "TEXT") as TestImportField["type"],
     required: Boolean(overrides.required ?? true),
     isUnique: Boolean(overrides.isUnique ?? false),
     searchable: Boolean(overrides.searchable ?? false),
     multiple: Boolean(overrides.multiple ?? false),
     sortOrder: Number(overrides.sortOrder ?? 1),
-    config: overrides.config ?? null,
+    config: (overrides.config ?? null) as TestImportField["config"],
     isActive: Boolean(overrides.isActive ?? true),
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-    options: overrides.options ?? [],
+    options: (overrides.options ?? []) as TestImportField["options"],
   };
 }
 
@@ -173,6 +175,39 @@ beforeEach(() => {
 });
 
 describe("entity import persistence", () => {
+  it.each([false, true])("matches mixed preview counters to writes and rejects the entire invalid batch (%s)", async invalid => {
+    const fields = [importField(), importField({ id: "number", name: "Cantidad", key: "number", type: "INTEGER" })];
+    const existing = [
+      { id: "record_1", displayName: "Unchanged", updatedAt: new Date("2026-01-01T00:00:00.000Z"), values: [value("field_name", { textValue: "Unchanged" }), value("number", { integerValue: 7 })] },
+      { id: "record_2", displayName: "Editable", updatedAt: new Date("2026-01-01T00:00:00.000Z"), values: [value("field_name", { textValue: "Editable" }), value("number", { integerValue: 8 })] },
+    ];
+    mocks.getAuthorizedRecordEntityType.mockResolvedValue(importContext(fields));
+    entityRecordFindMany.mockResolvedValue(existing as never);
+    const currentTx = tx();
+    transaction.mockImplementation(async callback => callback(currentTx as never));
+    const data: unknown[][] = [
+      ["record_1", "2026-01-01T00:00:00.000Z", "Unchanged", "7"],
+      ["record_2", "2026-01-01T00:00:00.000Z", "Edited", "10"],
+      ["", "", "New", "9"],
+    ];
+    if (invalid) data.push(["", "", "Invalid", "not an integer"]);
+    const file = await workbookFile(data.length, ["__record_id", "__record_updated_at", "Nombre", "Cantidad"], data);
+    const preview = await validateImportFile({ fields, file, existingRecords: existing as never });
+    expect(preview).toMatchObject({ success: !invalid, rowsRead: invalid ? 4 : 3, validRows: 3,
+      createRows: 1, updateRows: 1, unchangedRows: 1, changeCount: 2, errorRows: invalid ? 1 : 0 });
+    const confirm = () => importEntityRecords({ contractId: "contract_1", entityTypeId: "entity_1", userId: "user_1", file });
+    if (invalid) {
+      await expect(confirm()).rejects.toThrow("Corrige los errores");
+      expectNoWrites(currentTx);
+    } else {
+      expect(await confirm()).toEqual({ createdCount: preview.createRows, updatedCount: preview.updateRows, importedCount: preview.validRows });
+      expect(currentTx.entityRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["record_2"] }, entityTypeId: "entity_1" } }));
+      const events = currentTx.auditEvent.createMany.mock.calls[0][0].data;
+      expect(events).toHaveLength(2);
+      expect(events.some((event: Prisma.AuditEventCreateManyInput) => event.entityRecordId === "record_1")).toBe(false);
+    }
+  });
+
   it.each([
     { automaticAtExport: false, edit: true, automaticPrimary: false },
     { automaticAtExport: true, edit: true, automaticPrimary: false },
@@ -911,6 +946,12 @@ async function roundTripFixture() {
   return { fields, original, workbook, currentTx, cell, file, run };
 }
 
+async function previewFixture(fixture: Awaited<ReturnType<typeof roundTripFixture>>) {
+  const context = await getEntityImportContext("contract_1", "entity_1", "user_1");
+  return validateImportFile({ contractId: "contract_1", entityTypeId: "entity_1", fields: context!.importableFields,
+    readOnlyFields: context!.readOnlyFields, file: await fixture.file(), existingRecords: [fixture.original] as never });
+}
+
 function expectNoWrites(currentTx: ReturnType<typeof tx>) {
   expect(currentTx.entityRecord.createMany).not.toHaveBeenCalled();
   expect(currentTx.entityRecord.updateMany).not.toHaveBeenCalled();
@@ -951,6 +992,7 @@ describe("permanent Excel round-trip contract", () => {
   it("does nothing for a mixed entity, retaining empty/false/zero/precision/instants and ambiguous historical labels", async () => {
     const fixture = await roundTripFixture();
     expect(fixture.workbook.getWorksheet(ROUND_TRIP_SHEET)?.state).toBe("veryHidden");
+    expect(await previewFixture(fixture)).toMatchObject({ success: true, rowsRead: 1, createRows: 0, updateRows: 0, unchangedRows: 1, errorRows: 0 });
     expect(await fixture.run()).toEqual({ createdCount: 0, updatedCount: 0, importedCount: 1 });
     expectNoWrites(fixture.currentTx);
   });
@@ -958,6 +1000,7 @@ describe("permanent Excel round-trip contract", () => {
   it.each(["Lectura", "Cálculo", "Archivo", "Imagen"])("ignores edits to %s, including formulas without cached results", async name => {
     const fixture = await roundTripFixture();
     fixture.cell(name).value = { formula: "1+1" };
+    expect(await previewFixture(fixture)).toMatchObject({ updateRows: 0, unchangedRows: 1 });
     expect(await fixture.run()).toEqual({ createdCount: 0, updatedCount: 0, importedCount: 1 });
     expectNoWrites(fixture.currentTx);
   });
@@ -975,7 +1018,11 @@ describe("permanent Excel round-trip contract", () => {
   ])("writes only an actual edit to %s (%s)", async (name, next, fieldId, expected) => {
     const fixture = await roundTripFixture();
     fixture.cell(name as string).value = next as string | number;
+    const preview = await previewFixture(fixture);
     const result = await fixture.run();
+    expect(preview.updateRows).toBe(result?.updatedCount);
+    expect(preview.createRows).toBe(result?.createdCount);
+    expect(preview.unchangedRows).toBe(expected ? 0 : 1);
     expect(result?.createdCount).toBe(0);
     if (!expected) {
       expect(result?.updatedCount).toBe(0);
@@ -992,7 +1039,10 @@ describe("permanent Excel round-trip contract", () => {
   it("changes only an edited relation and audits it without touching scalar values", async () => {
     const fixture = await roundTripFixture();
     fixture.cell("Relaciones").value = "Nuevo destino";
-    entityRecordFindMany.mockResolvedValueOnce([fixture.original] as never).mockResolvedValueOnce([{ id: "target_3", entityTypeId: "targets", displayName: "Nuevo destino" }] as never);
+    const targets = [{ id: "target_3", entityTypeId: "targets", displayName: "Nuevo destino" }];
+    entityRecordFindMany.mockResolvedValueOnce(targets as never);
+    expect(await previewFixture(fixture)).toMatchObject({ createRows: 0, updateRows: 1, unchangedRows: 0 });
+    entityRecordFindMany.mockResolvedValueOnce([fixture.original] as never).mockResolvedValueOnce(targets as never);
     expect((await fixture.run())?.updatedCount).toBe(1);
     expect(fixture.currentTx.entityValue.deleteMany).not.toHaveBeenCalled();
     expect(fixture.currentTx.entityRelation.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { sourceRecordId: "record_1", sourceFieldId: { in: ["relation"] } } });
@@ -1003,6 +1053,7 @@ describe("permanent Excel round-trip contract", () => {
   it.each(["timestamp", "value", "relation"])("rejects concurrent %s changes before any write", async kind => {
     const fixture = await roundTripFixture();
     fixture.cell("Nombre").value = "Intento antiguo";
+    expect(await previewFixture(fixture)).toMatchObject({ success: true, updateRows: 1, unchangedRows: 0 });
     const current = { ...fixture.original };
     if (kind === "timestamp") current.updatedAt = new Date("2026-12-14T12:00:01.000Z");
     if (kind === "value") current.values = fixture.original.values.map(item => item.entityFieldId === "integer" ? { ...item, integerValue: 9 } : item);

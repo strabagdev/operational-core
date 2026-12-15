@@ -85,6 +85,7 @@ export type EntityImportValidationResult = {
   validRows: number;
   createRows: number;
   updateRows: number;
+  unchangedRows: number;
   changeCount?: number;
   errorRows: number;
   errors: EntityImportError[];
@@ -436,8 +437,9 @@ export async function validateImportFile({
     success: validation.errors.length === 0,
     rowsRead: rows.length,
     validRows: validation.validRows.length,
-    createRows: validation.validRows.filter((row) => !row.recordId).length,
-    updateRows: validation.validRows.filter((row) => row.recordId).length,
+    createRows: validation.createRows,
+    updateRows: validation.updateRows,
+    unchangedRows: validation.unchangedRows,
     changeCount: validation.changeCount,
     errorRows: new Set(validation.errors.map((error) => error.row)).size,
     errors: validation.errors,
@@ -604,6 +606,22 @@ function changedImportRelations(existing: ExistingRecord | undefined, relations:
   });
 }
 
+/** The same canonical delta classifies preview rows and decides all persistence writes. */
+function compareImportRow(
+  fields: ImportField[],
+  row: Pick<ValidImportRow, "values" | "relations">,
+  existing: ExistingRecord | undefined,
+) {
+  const valueChanges = buildValueChanges({
+    fields: fields.filter(field => field.type !== "RELATION"),
+    oldValues: existing?.values ?? [],
+    newValues: row.values,
+  });
+  const changedRelations = changedImportRelations(existing, row.relations ?? []);
+  const kind = !existing ? "CREATE" : valueChanges.length || changedRelations.length ? "UPDATE" : "UNCHANGED";
+  return { kind, valueChanges, changedRelations };
+}
+
 export function buildImportPersistencePlan({
   contractId,
   entityTypeId,
@@ -638,10 +656,9 @@ export function buildImportPersistencePlan({
     const auditEventId = randomUUID();
     const existingRecord = row.recordId ? existingById.get(row.recordId) : undefined;
 
-    const changes = buildValueChanges({ fields: fields.filter(field => field.type !== "RELATION"), oldValues: existingRecord?.values ?? [], newValues: row.values });
+    const { kind, valueChanges: changes, changedRelations } = compareImportRow(fields, row, existingRecord);
     const changedValueIds = changes.map(change => change.entityFieldId!);
-    const changedRelations = changedImportRelations(existingRecord, row.relations ?? []);
-    if (existingRecord && changes.length === 0 && changedRelations.length === 0) continue;
+    if (kind === "UNCHANGED") continue;
 
     if (existingRecord) {
       updatedRecordIds.push(recordId);
@@ -1000,9 +1017,7 @@ export async function validateImportRows({
     }
 
     if (existing && !row.expectedUpdatedAt) {
-      const valueChanges = buildValueChanges({ fields, oldValues: existing.values, newValues: values });
-      const relationChanged = relations.some(relation => JSON.stringify([...relation.targetRecordIds].sort()) !== JSON.stringify((existing.outgoingRelations ?? []).filter(old => old.sourceFieldId === relation.fieldId).map(old => old.targetRecordId).sort()));
-      if (valueChanges.length || relationChanged) {
+      if (compareImportRow(fields, { values, relations }, existing).kind === "UPDATE") {
         errors.push({ row: row.rowNumber, field: RECORD_VERSION_HEADER, message: "Para actualizar este registro se requiere su versión. Descarga una exportación actual; la plantilla tradicional sigue disponible para altas." });
         continue;
       }
@@ -1039,21 +1054,19 @@ export async function validateImportRows({
   const validRows = candidateRows.filter(
     (row) => !errors.some((error) => error.row === row.rowNumber),
   );
-  const changeCount = validRows.reduce((count, row) => {
-    const existingRecord = row.recordId ? existingById.get(row.recordId) : undefined;
-
-    if (!existingRecord) {
-      return count;
+  const summary = { createRows: 0, updateRows: 0, unchangedRows: 0, changeCount: 0 };
+  for (const row of validRows) {
+    const existing = row.recordId ? existingById.get(row.recordId) : undefined;
+    const delta = compareImportRow(fields, row, existing);
+    if (delta.kind === "CREATE") summary.createRows++;
+    else if (delta.kind === "UNCHANGED") summary.unchangedRows++;
+    else {
+      summary.updateRows++;
+      summary.changeCount += delta.valueChanges.length + delta.changedRelations.length;
     }
+  }
 
-    return count + buildValueChanges({
-      fields: fields.filter(field => field.type !== "RELATION"),
-      oldValues: existingRecord.values,
-      newValues: row.values,
-    }).length + changedImportRelations(existingRecord, row.relations).length;
-  }, 0);
-
-  return { changeCount, errors, validRows };
+  return { ...summary, errors, validRows };
 }
 
 async function validateUniqueImportRows({

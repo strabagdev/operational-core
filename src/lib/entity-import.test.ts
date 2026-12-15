@@ -1326,3 +1326,18 @@ describe("entity import persistence errors", () => {
     );
   });
 });
+
+
+it("does not count reordered equivalent relations as an update in preview or persistence", async () => {
+  const fields = [field({ id: "name", name: "Nombre" }), relationField({ multiple: true })];
+  const existing = { ...existingRecord("record_1", [{ entityFieldId: "name", textValue: "Ana" }]),
+    outgoingRelations: [{ sourceFieldId: "department", targetRecordId: "a" }, { sourceFieldId: "department", targetRecordId: "b" }] };
+  const rows = await parseExcelRows({ fields, file: await workbookFile([RECORD_ID_HEADER, "Nombre", "Departamento"], [["record_1", "Ana", "B | A"]]) });
+  const result = await validateImportRows({ fields, rows, existingRecords: [existing],
+    relationTargetLookup: relationLookup({ A: [{ id: "a" }], B: [{ id: "b" }] }) });
+  expect(result).toMatchObject({ errors: [], createRows: 0, updateRows: 0, unchangedRows: 1, changeCount: 0 });
+  const plan = buildImportPersistencePlan({ contractId: "contract_1", entityTypeId: "entity_1", entityTypeName: "Personas", userId: "user_1", fields, rows: result.validRows, existingRecords: [existing] });
+  expect(plan.updatedRecordIds).toEqual([]);
+  expect(plan.relationDeletes).toEqual([]);
+  expect(plan.auditEvents).toEqual([]);
+});

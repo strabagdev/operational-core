@@ -381,3 +381,10 @@ identified by empty version/no original identity note, independently of sorted r
 Decimal edits must fit DECIMAL(20,6) without rounding. Record locks and changed-field deletions are
 batched; serializable import has a 30-second bounded write budget. Evidence, compatibility impact
 and unverified clients are recorded in [the integration evidence](EXCEL_ROUND_TRIP_INTEGRATION.md).
+
+
+Excel import preview classifies valid rows as create, actual update or unchanged using the same
+canonical scalar/relation comparison as the persistence plan. Invalid rows are a separate count;
+any error blocks the whole file. A no-op file disables Web confirmation, and changing the selected
+file invalidates its preview. Confirmation remains authoritative and rereads current versions,
+permissions and policies. See the Excel contract's preview-counter definitions.

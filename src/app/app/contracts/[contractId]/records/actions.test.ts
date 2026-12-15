@@ -4,11 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEntityRecordAction,
   updateEntityRecordAction,
+  importEntityRecordsAction,
 } from "./actions";
 import { FieldValidationError } from "@/lib/entity-records";
 
 const mocks = vi.hoisted(() => ({
   createEntityRecord: vi.fn(),
+  getEntityImportContext: vi.fn(),
+  validateImportFile: vi.fn(),
+  importEntityRecords: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new RedirectError(url);
   }),
@@ -33,6 +37,13 @@ vi.mock("@/lib/entity-records", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/entity-records")>()),
   createEntityRecord: mocks.createEntityRecord,
   updateEntityRecord: mocks.updateEntityRecord,
+}));
+
+vi.mock("@/lib/entity-import", async original => ({
+  ...await original<typeof import("@/lib/entity-import")>(),
+  getEntityImportContext: mocks.getEntityImportContext,
+  validateImportFile: mocks.validateImportFile,
+  importEntityRecords: mocks.importEntityRecords,
 }));
 
 class RedirectError extends Error {
@@ -258,3 +269,25 @@ async function expectUpdateRedirectMessage(formData: FormData, message: string) 
     );
   });
 }
+
+
+describe("Excel preview summary mapping", () => {
+  it.each([false, true])("preserves real update/unchanged counts and blocks invalid mixed files (%s)", async invalid => {
+    mocks.getEntityImportContext.mockResolvedValue({ contract: { id: "contract_1" }, entityType: { id: "entity_1" }, importableFields: [], readOnlyFields: [] });
+    mocks.validateImportFile.mockResolvedValue({ success: !invalid, rowsRead: invalid ? 4 : 3,
+      validRows: 3, createRows: invalid ? 1 : 0, updateRows: invalid ? 1 : 0, unchangedRows: invalid ? 1 : 3,
+      changeCount: invalid ? 1 : 0, errorRows: invalid ? 1 : 0, errors: [] });
+    const form = new FormData(); form.set("file", new File(["synthetic"], "test.xlsx")); form.set("intent", "validate");
+    const result = await importEntityRecordsAction("contract_1", "entity_1", { status: "idle" }, form);
+    expect(result).toMatchObject({ status: invalid ? "error" : "valid", createdCount: invalid ? 1 : 0,
+      updatedCount: invalid ? 1 : 0, unchangedCount: invalid ? 1 : 3, errorRows: invalid ? 1 : 0,
+      message: invalid ? "Corrige los errores antes de importar." : "No hay cambios que importar." });
+    expect(mocks.importEntityRecords).not.toHaveBeenCalled();
+  });
+
+  it("returns the actual unchanged count after confirmation revalidates the file", async () => {
+    mocks.importEntityRecords.mockResolvedValue({ importedCount: 5, createdCount: 1, updatedCount: 1 });
+    const form = new FormData(); form.set("file", new File(["synthetic"], "test.xlsx")); form.set("intent", "import");
+    expect(await importEntityRecordsAction("contract_1", "entity_1", { status: "valid" }, form)).toMatchObject({ status: "success", rowsRead: 5, createdCount: 1, updatedCount: 1, unchangedCount: 3 });
+  });
+});
