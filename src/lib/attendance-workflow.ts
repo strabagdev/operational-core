@@ -1,3 +1,4 @@
+import { attendanceCreationCommands } from "./attendance-creation-command";
 import { operationalDayContract } from "./operational-day-server";
 import { captureTimeContract, captureTimeRead } from "./capture-time";
 import {attendanceRepetitionPolicy, allowsAttendanceRepetition, type AttendanceRepetitionPolicy} from "./attendance-repetition";
@@ -107,6 +108,7 @@ const attendanceSearchLimit = 20;
 const latestAttendanceLimit = 10;
 
 export async function getAttendanceWorkflowDay({
+  appId,
   appViewId,
   contractId,
   date,
@@ -118,6 +120,7 @@ export async function getAttendanceWorkflowDay({
   userId,
   operationalDayVersion,
 }: {
+  appId?: string;
   appViewId: string;
   contractId: string;
   date: string | null;
@@ -194,6 +197,13 @@ export async function getAttendanceWorkflowDay({
     statusOptionsByValue: context.context.statusOptionsByValue,
     targetEntityTypeId: context.context.targetEntityType.id,
   });
+  const creationCommands = await attendanceCreationCommands({appId,contractId,appViewId,
+    targetEntityTypeId:context.context.targetEntityType.id,date:parsedDate.value},
+    [...attendances.map(a=>a.record.id),...latest.map(a=>a.attendanceRecordId)]);
+  const creation = (id:string, subject:string|null|undefined) => {
+    const proof=creationCommands.get(id);
+    return proof && proof.subjectRecordId===subject ? {creationCommand:proof} : {};
+  };
   const totalRegistered = await countRegisteredAttendances({config:context.context.config,date:parsedDate.date,targetEntityTypeId:context.context.targetEntityType.id});
   return {
     ok: true as const,
@@ -218,6 +228,7 @@ export async function getAttendanceWorkflowDay({
           dailyRecordCount: attendance?.dailyRecordCount ?? 0,
           attendance: attendance
             ? {
+                ...creation(attendance.record.id,person.id),
                 ...captureTimeRead(context.context.config,attendance.record.values),
                 ...(attendance.eventOccurredAt ? {eventOccurredAt:attendance.eventOccurredAt} : {}),
                 observation: attendance.observation,
@@ -230,8 +241,8 @@ export async function getAttendanceWorkflowDay({
             : null,
         };
       }),
-      ...(allowsAttendanceRepetition(context.context.config.repetitionPolicy) && personRecordId ? {dailyRecords:attendances.map(a=>({person:people.find(p=>p.id===a.personRecordId)!,attendance:{...captureTimeRead(context.context.config,a.record.values),...(a.eventOccurredAt?{eventOccurredAt:a.eventOccurredAt}:{}),recordId:a.record.id,updatedAt:a.record.updatedAt.toISOString(),statusOptionId:a.statusOption?.id??null,statusLabel:a.statusOption?.label??null,observation:a.observation,contextValues:a.contextValues}}))} : {}),
-      latest,
+      ...(allowsAttendanceRepetition(context.context.config.repetitionPolicy) && personRecordId ? {dailyRecords:attendances.map(a=>({person:people.find(p=>p.id===a.personRecordId)!,attendance:{...creation(a.record.id,a.personRecordId),...captureTimeRead(context.context.config,a.record.values),...(a.eventOccurredAt?{eventOccurredAt:a.eventOccurredAt}:{}),recordId:a.record.id,updatedAt:a.record.updatedAt.toISOString(),statusOptionId:a.statusOption?.id??null,statusLabel:a.statusOption?.label??null,observation:a.observation,contextValues:a.contextValues}}))} : {}),
+      latest: latest.map(row=>({...row,...creation(row.attendanceRecordId,row.person?.id)})),
       sourceEntityType: {
         id: context.context.sourceEntityType.id,
         name: context.context.sourceEntityType.name,

@@ -27,6 +27,7 @@ async function legacyGET(
 
   const searchParams = new URL(request.url).searchParams;
   const result = await getAttendanceWorkflowDay({
+    appId: access.context.app.id,
     appViewId,
     contractId: access.context.contract.id,
     date: searchParams.get("date"),
