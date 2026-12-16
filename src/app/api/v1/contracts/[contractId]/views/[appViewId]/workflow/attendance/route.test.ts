@@ -45,6 +45,7 @@ describe("attendance workflow route", () => {
 
     expect(response.status).toBe(200);
     expect(getAttendanceWorkflowDayMock).toHaveBeenCalledWith({
+      appId: "app_1",
       appViewId: "view_1",
       contractId: "contract_1",
       date: "2026-08-22",
