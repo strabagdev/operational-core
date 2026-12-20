@@ -56,7 +56,7 @@ const transaction = vi.mocked(prisma.$transaction);
 const tx = {
   appView: {findMany: vi.fn(async()=>[]),findFirst:(...args:Parameters<typeof prisma.appView.findFirst>)=>prisma.appView.findFirst(...args)},
   $queryRaw: vi.fn(async () => []),
-  apiIdempotencyKey: { update: vi.fn() },
+  apiIdempotencyKey: { update: vi.fn(), create: (...args: Parameters<typeof prisma.apiIdempotencyKey.create>) => prisma.apiIdempotencyKey.create(...args), findUnique: (...args: Parameters<typeof prisma.apiIdempotencyKey.findUnique>) => prisma.apiIdempotencyKey.findUnique(...args) },
   auditEvent: { create: vi.fn() },
   entityRecord: {
     findMany: (...args: Parameters<typeof prisma.entityRecord.findMany>) => prisma.entityRecord.findMany(...args),
@@ -100,6 +100,8 @@ describe("attendance state-update adapter", () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(prisma.apiIdempotencyKey.create).mockReset();
+  vi.mocked(prisma.apiIdempotencyKey.findUnique).mockReset();
   userCanAccessAppViewMock.mockResolvedValue(true);
   appViewFindFirst.mockResolvedValue(appView() as never);
   entityTypeFindFirst.mockImplementation((async (args: { where?: { id?: string } }) => {

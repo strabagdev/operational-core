@@ -388,3 +388,11 @@ canonical scalar/relation comparison as the persistence plan. Invalid rows are a
 any error blocks the whole file. A no-op file disables Web confirmation, and changing the selected
 file invalidates its preview. Confirmation remains authoritative and rereads current versions,
 permissions and policies. See the Excel contract's preview-counter definitions.
+
+
+## Consecutive-version compatibility
+
+Current/previous Core and Client compatibility, additive APIs, capability negotiation,
+rollback-readable migrations, preserved offline commands and the pre-publication
+matrix are mandatory. Exceptions require explicit evidence and recovery; integrity
+is never silently reduced. See [VERSION_COMPATIBILITY.md](VERSION_COMPATIBILITY.md).

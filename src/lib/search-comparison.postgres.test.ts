@@ -1,3 +1,4 @@
+import { assertSyncCriticalPostgresTarget } from "../test/sync-critical-postgres";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {AppViewForm} from "../app/app/contracts/[contractId]/settings/views/app-view-form";
@@ -31,8 +32,10 @@ function viewForm(kind:"attendance"|"state-update",compound=false,includeReader=
 async function stateRead(query:{search:string;searchFieldId?:string;page?:string;pageSize?:string}){const r=await getStateUpdateWorkflow({contractId:f.contract,appViewId:f.state,userId:f.user,date:"2026-10-28",...query});if(!r.ok)throw new Error("Synthetic state read rejected: "+JSON.stringify(await r.response.json()));return r.data;}
 suite("comparison workflow real local PostgreSQL",()=>{
  beforeAll(async()=>{
+  if (!(await assertSyncCriticalPostgresTarget())) {
   const u=new URL(process.env.DATABASE_URL??"");if(u.hostname!=="127.0.0.1"||u.port!=="5432"||u.pathname!=="/opco_development"||decodeURIComponent(u.username)!=="opco_dev")throw Error("LOCAL_DATABASE_REQUIRED");
-  const [dest]=await prisma.$queryRaw<Array<{database:string;role:string;address:string}>>`SELECT current_database() AS database,current_user AS role,inet_server_addr()::text AS address`;expect(dest).toEqual({database:"opco_development",role:"opco_dev",address:"127.0.0.1/32"});connected=true;
+  const [dest]=await prisma.$queryRaw<Array<{database:string;role:string;address:string}>>`SELECT current_database() AS database,current_user AS role,inet_server_addr()::text AS address`;expect(dest).toEqual({database:"opco_development",role:"opco_dev",address:"127.0.0.1/32"});  }
+  connected=true;
   await prisma.organization.create({data:{id:f.org,name:"Comparación sintética",slug:f.org}});await prisma.user.create({data:{id:f.user,email:id("user")+"@example.invalid",passwordHash:"synthetic-no-login"}});await prisma.membership.create({data:{organizationId:f.org,userId:f.user,role:"ADMIN"}});await prisma.contract.create({data:{id:f.contract,organizationId:f.org,code:f.contract,name:"Contrato sintético de búsqueda",slug:f.contract}});
   await prisma.entityType.createMany({data:[{id:f.source,contractId:f.contract,name:"Sujetos sintéticos",slug:f.source},{id:f.target,contractId:f.contract,name:"Eventos sintéticos",slug:f.target,nature:"TRANSACTION"},{id:f.compound,contractId:f.contract,name:"Contextos sintéticos",slug:f.compound,nature:"TRANSACTION"}]});
   await prisma.externalApp.create({data:{id:id("external"),organizationId:f.org,clientId:id("client"),name:"App sintética",slug:id("external")}});

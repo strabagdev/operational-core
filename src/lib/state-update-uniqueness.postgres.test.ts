@@ -1,3 +1,4 @@
+import { assertSyncCriticalPostgresTarget } from "../test/sync-critical-postgres";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "./prisma";
@@ -22,10 +23,12 @@ async function rows(person: string, date = day) { return prisma.entityRecord.fin
 
 suite("legacy write identity on validated local PostgreSQL", () => {
  beforeAll(async () => {
+  if (!(await assertSyncCriticalPostgresTarget())) {
   const url = new URL(process.env.DATABASE_URL ?? "");
   if (url.hostname !== "127.0.0.1" || url.port !== "5432" || url.pathname !== "/opco_development" || decodeURIComponent(url.username) !== "opco_dev") throw Error("LOCAL_DATABASE_REQUIRED");
   const [connection] = await prisma.$queryRaw<Array<{ database: string; role: string; address: string }>>`SELECT current_database() AS database,current_user AS role,inet_server_addr()::text AS address`;
-  expect(connection).toEqual({ database: "opco_development", role: "opco_dev", address: "127.0.0.1/32" }); validated = true;
+  expect(connection).toEqual({ database: "opco_development", role: "opco_dev", address: "127.0.0.1/32" });   }
+  validated = true;
   await prisma.organization.create({ data: { id: f.org, name: "Synthetic write identity", slug: f.org } });
   for (const user of [f.user, f.denied]) { await prisma.user.create({ data: { id: user, email: user + "@example.invalid", passwordHash: "no-login-synthetic" } }); await prisma.membership.create({ data: { userId: user, organizationId: f.org, role: user === f.user ? "ADMIN" : "MEMBER" } }); }
   await prisma.contract.create({ data: { id: f.contract, organizationId: f.org, name: "Synthetic contract", code: f.contract, slug: f.contract } });

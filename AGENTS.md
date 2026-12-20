@@ -104,3 +104,23 @@ No inventar comandos alternativos si estos existen en el repo.
 - Una reimportación idéntica no escribe ni cambia versiones ni genera auditoría. Una edición persiste solo diferencias reales y rechaza concurrencia obsoleta.
 - Mantener plantillas existentes, validaciones, permisos y atomicidad; rechazar columnas desconocidas/ambiguas con diagnóstico.
 - Mantener pruebas permanentes de estructura, tipos, no-op, deltas y concurrencia; PostgreSQL de prueba debe ser local, desechable y limpiarse.
+
+## Local main synchronization — permanent development rule
+
+- Before starting each development task, inspect all worktrees, local branches, staged/unstaged changes and untracked files. Back up valuable work before moving references or changing a checkout.
+- Run `git fetch origin`; compare production (when relevant), `origin/main`, local `main` and the intended task base using exact SHAs and ancestry. A branch named main is not evidence that it is current.
+- Synchronize local `main` only when safe: it must not be checked out in another worktree and no pending work may be overwritten. Normal updates must be fast-forward only. If main diverges, stop automatic synchronization, preserve the divergent branch and analyze its work before any explicitly authorized alignment. Never use `reset --hard` or `git clean` to synchronize.
+- Keep main tracking `origin/main` and repository-local `pull.ff=only`. Before creating a task branch/worktree, verify identical main/origin-main SHAs and `git rev-list --left-right --count main...origin/main` = `0 0`.
+- Start the task in an isolated branch/worktree based on the verified main. Preserve existing worktrees, branches, local pending changes and offline databases. Fetching alone does not update local main or a working tree.
+
+
+## Cross-version compatibility — permanent architecture requirement
+
+- Design and validate the four combinations of the current and immediately previous published Core and Client. Independent rollout, either rollback, stale PWAs and persisted offline work are mandatory design cases.
+- Prefer additive API changes and explicit capability negotiation. A release number, network failure, 401/403 or server error is never evidence of an older protocol. Revalidate capabilities per synchronization run; validate actual response evidence because Core can change during a request.
+- Keep migrations readable by the previous version: expand before contract, preserve existing SQLite/OPFS namespaces, outbox formats, identities, frozen commands, receipts and sessions. Never reset storage, discard pending work or regenerate idempotency keys to cross a version boundary.
+- Capability fallback must retain integrity. An identity-only CREATE acknowledgement cannot become the original base of a later local edit. Unknown original bases and genuinely ambiguous commands require explicit conflict/recovery; independent verifiable writes must remain usable.
+- Before publication execute a real N/N-1 matrix and Core/Client upgrade, rollback, lost-response, pending/offline, restore, mixed-device and concurrency transitions with PostgreSQL and SQLite; use browser OPFS when available and disclose its absence. Preserve raw failures and name all untested limits.
+- Document every technically unavoidable incompatibility and a controlled rollback plan. Never silently reduce concurrency protection, receipt evidence or reconciliation coverage. Older binaries cannot be assumed to implement guarantees introduced later.
+- Extended compatibility is capability-based. Retain older pending formats and idempotency identity/hash evidence without an automatic age-based purge; do not expire or erase offline intentions. A supported older client/API profile needs evidence from its real binary. Announce removal at least two releases and 90 days in advance, preserve export/recovery paths, and never extend revoked authentication or authorization.
+- See docs/VERSION_COMPATIBILITY.md for the supported profiles, evidence levels, rollout/rollback gates and unavoidable limitations. Do not include S04–S06 or independent performance work in this compatibility scope.

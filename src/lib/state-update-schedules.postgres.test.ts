@@ -1,3 +1,4 @@
+import { assertSyncCriticalPostgresTarget } from "../test/sync-critical-postgres";
 import { randomUUID } from "node:crypto";
 
 import bcrypt from "bcrypt";
@@ -50,9 +51,11 @@ async function resolved(day:string,option=f.a){const resolution=await resolveSch
 const scheduled=async(request:string,day:string,value=10,context=identity(),extra:Record<string,unknown>={})=>({...body(request,value,context,extra),date:day,schedule:reference(await resolved(day,context.values[f.shift]))});
 test("STATE_UPDATE schedules real local PostgreSQL",()=>{
  beforeAll(async()=>{
+  if (!(await assertSyncCriticalPostgresTarget())) {
   const url=new URL(process.env.DATABASE_URL??"");if(url.hostname!=="127.0.0.1"||url.port!=="5432"||url.pathname!=="/opco_development"||decodeURIComponent(url.username)!=="opco_dev")throw Error("LOCAL_DATABASE_REQUIRED");
   const [connected]=await prisma.$queryRaw<Array<{database:string;role:string}>>`SELECT current_database() AS database,current_user AS role`;
-  expect(connected).toEqual({database:"opco_development",role:"opco_dev"});validatedLocal=true;
+  expect(connected).toEqual({database:"opco_development",role:"opco_dev"});  }
+  validatedLocal=true;
   await prisma.organization.create({data:{id:f.org,name:"Organización sintética de identidad",slug:f.org}});
   await prisma.user.create({data:{id:f.user,email:f.email,name:"Usuario sintético",passwordHash:await bcrypt.hash(f.password,10)}});
   await prisma.membership.create({data:{organizationId:f.org,userId:f.user,role:"ADMIN"}});

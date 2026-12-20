@@ -44,9 +44,12 @@ async function cleanup(){
 }
 test("composite STATE_UPDATE real PostgreSQL",()=>{
  beforeAll(async()=>{
-  const url=new URL(process.env.DATABASE_URL??"");if(url.hostname!=="127.0.0.1"||url.port!=="5432"||url.pathname!=="/opco_development"||decodeURIComponent(url.username)!=="opco_dev")throw Error("LOCAL_DATABASE_REQUIRED");
+  const url=new URL(process.env.DATABASE_URL??"");
+  const isolated=process.env.SYNC_CRITICAL_PG==="1";
+  const expected=isolated?{port:"25432",database:"repetition_test",role:"repetition_owner"}:{port:"5432",database:"opco_development",role:"opco_dev"};
+  if(url.hostname!=="127.0.0.1"||url.port!==expected.port||url.pathname!=="/"+expected.database||decodeURIComponent(url.username)!==expected.role)throw Error("LOCAL_DATABASE_REQUIRED");
   const [connected]=await prisma.$queryRaw<Array<{database:string;role:string}>>`SELECT current_database() AS database,current_user AS role`;
-  expect(connected).toEqual({database:"opco_development",role:"opco_dev"});validatedLocal=true;
+  expect(connected).toEqual({database:expected.database,role:expected.role});validatedLocal=true;
   await prisma.organization.create({data:{id:f.org,name:"Organización sintética de identidad",slug:f.org}});
   await prisma.user.create({data:{id:f.user,email:f.email,name:"Usuario sintético",passwordHash:await bcrypt.hash(f.password,10)}});
   await prisma.membership.create({data:{organizationId:f.org,userId:f.user,role:"ADMIN"}});

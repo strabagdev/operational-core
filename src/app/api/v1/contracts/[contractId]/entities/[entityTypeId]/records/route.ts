@@ -4,7 +4,6 @@ import {
   apiEntityNotFoundResponse,
   getApiEntityDefinition,
   getApiEntityRecords,
-  getApiEntityRecord,
   parseApiRecordListQuery,
 } from "@/lib/api-entities";
 import { badRequest, success } from "@/lib/api-response";
@@ -78,7 +77,9 @@ export async function POST(
     return body.response;
   }
 
+  const offered=body.body && typeof body.body==="object" && "createEvidenceAcceptance" in body.body ? body.body.createEvidenceAcceptance : undefined;
   const result = await createApiEntityRecord({
+    allowIdentityReceipt:Array.isArray(offered) && offered.includes("identity-v1"),
     appId: access.context.app.id,
     body: body.body,
     contractId: access.context.contract.id,
@@ -90,19 +91,11 @@ export async function POST(
     return result.response;
   }
 
-  const record = await getApiEntityRecord({ entityType: entity, recordId: result.recordId });
-
-  if (!record) {
-    return badRequest("No se pudo cargar el registro creado.", "RECORD_WRITE_FAILED");
-  }
-
   return success(
-    {
-      record: serializeApiEntityRecord({
-        fields: entity.fields,
-        record,
-      }),
-    },
+    "identityOnly" in result && result.identityOnly
+      ? {record:result.record,createEvidence:{version:1,kind:"identity-only",recordId:result.recordId,
+          clientRequestId:(body.body as {clientRequestId:string}).clientRequestId}}
+      : { record: result.record, createReceiptVersion: 1 },
     { status: result.replay ? 200 : 201 },
   );
 }

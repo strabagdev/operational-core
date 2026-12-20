@@ -1119,3 +1119,45 @@ the serializable transaction (30-second timeout). Missing signed metadata on an 
 export is an error, not an implicit legacy fallback. Real PostgreSQL races cover competing updates
 and competing unique-value creations; real LibreOffice cases cover managed-value preservation.
 See EXCEL_ROUND_TRIP_AUDIT.md for evidence and remaining release prerequisites.
+
+
+## 18-12-2026 — Reconstrucción S01–S03 sobre main normalizado
+
+S01 conserva en la transacción CREATE el recibo original versionado (representación y
+updatedAt) y devuelve `createReceiptVersion: 1`. El replay no vuelve a leer el estado
+actual del registro. Un recibo legado no verificable falla con
+`CREATE_RECEIPT_UNAVAILABLE`; no crea otro registro. Client requiere el marcador para
+confirmar CREATE. Mantiene su comando congelado publicado; una operación ya intentada
+sin ese comando queda `CREATE_COMMAND_UNAVAILABLE`, conservada para recuperación
+explícita, sin reconstruir ni reenviar un payload supuesto. Una edición local posterior
+se conserva; si existe C remoto más nuevo, el ACK original A no lo sustituye y la
+edición B permanece como conflicto con base A.
+
+S02 hace atómica la reserva de idempotencia, mutación, auditoría y recibo del
+STATE_UPDATE genérico. Ante una carrera de unicidad consulta al ganador después del
+rollback. No borra reservas antiguas ni altera la transacción compuesta publicada.
+
+S03 sólo permite reconciliación destructiva de RECORDS tras verificar todas las
+páginas, alcance, contenido y manifiesto final de revisiones. Aplica el conjunto en
+una transacción SQLite con cerca de generación y conserva trabajo pendiente,
+conflictos y fallos. Sin protocolo verificable no elimina caché. Un cambio de revisión
+permite un único reintento completo; los errores SQL no se reclasifican como offline.
+Se mantienen las guardas de identidad/propietario C13 y el catálogo incremental.
+
+La validación y los límites de compatibilidad están en
+[SYNC_CRITICAL_REBUILT_20261218.md](SYNC_CRITICAL_REBUILT_20261218.md).
+
+
+## 19-12-2026 — Capability negotiation and cross-version evidence
+
+The capability extension supersedes the previous unconditional Client CREATE-marker
+requirement: original receipts remain mandatory for deriving an automatic base for
+a later edit, while successful legacy POST can confirm identity only. Unknown A
+with later B becomes the existing explicit UPDATE conflict with null original base.
+S02 atomic effects/receipts and S03 verified reconciliation remain intact. No schema,
+queue, namespace, auth or frozen-command changes. See [VERSION_COMPATIBILITY.md](VERSION_COMPATIBILITY.md).
+
+
+## S07 — límite conocido de la confirmación por igualdad
+
+La confirmación de estado equivalente no garantiza propiedad de una intención operacional independiente. ONE_PER_DAY puede confirmar B como UNCHANGED sobre A y adoptar su hora; ciertos snapshots pueden cerrar B sin POST propio. El hallazgo es ALTA, CONFIRMADO/PENDIENTE DE CORRECCIÓN; no se corrige con S01–S03. Ver [registro S07](SYNC_FINDINGS.md). Los criterios de revisión/pendientes y los recibos RECORDS S01 no deben interpretarse como un ledger de intenciones STATE_UPDATE. La publicación exige una decisión explícita sobre este riesgo residual.

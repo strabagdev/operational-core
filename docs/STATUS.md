@@ -1,3 +1,26 @@
+## Etapa 1 S01–S03 — cierre definitivo — 19-12-2026
+
+**GO técnico acotado / NO-GO operacional.** S01/S02/S03 cerrados y validados; candidato sin R1/R2, suites idénticas reutilizadas, comparación focalizada frente a producción y build normal comprobados. S07 ALTA pendiente exige decisión explícita; faltan respaldo fresco/restore PG18 aislado autorizado y preflight público. Fuentes y evidencia preservadas fuera del producto, sin commit ni despliegue. [Informe definitivo](STAGE1_RELEASE_20261219.md), [procedimiento](STAGE1_OPERATIONS_20261219.md), [S07](SYNC_FINDINGS.md). Los apartados siguientes conservan historia de variantes anteriores; no describen el candidato definitivo.
+
+## Revalidación del cierre — 19-12-2026 — candidatos idénticos; NO-GO vigente
+
+Fetch y hashes confirmados sin cambios de fuente; Core de retorno protegido recuperado y build webpack nuevamente aprobado. Lectura Railway confirma el mismo backup del 12/12, sin schedules. Se retiene la evidencia anterior sin fingir nuevas ejecuciones de suites. Persisten carga y backup fresco/restauración aislada. [Revalidación actual](SYNC_CRITICAL_RECHECK_20261219.md); [cierre completo](SYNC_CRITICAL_CLOSURE_20261219.md).
+
+## Cierre S01–S03 — 19-12-2026 — funcional/OPFS aprobado; NO-GO inmediato
+
+Suites completas Core 1636 / Client 3240; opt-in PostgreSQL 298 / Client 94 aprobadas. Chromium/Playwright con OPFS real, compatibilidad bidireccional y retorno Core protegido probados. Permanecen estrés concurrente al timeout original y respaldo productivo fresco/restauración aislada. Sólo cambios de pruebas/build/documentación en este cierre; sin publicación ni optimizaciones separadas. [Informe definitivo y procedimiento](SYNC_CRITICAL_CLOSURE_20261219.md); [evidencia por caso](validation/S01_S03_CLOSURE_20261219.json).
+
+## Cross-version compatibility — 19-12-2026 — validated locally; rollback limits remain
+
+Continues on the rebuilt S01–S03 branches. Capability negotiation and identity-only
+legacy CREATE ACK preserve later edits as explicit conflicts. No S04–S06 or separate
+performance optimizations. [Architecture and rollback](VERSION_COMPATIBILITY.md); [actual validation and matrix](VERSION_COMPATIBILITY_VALIDATION_20261219.md).
+No commit, push, merge or deployment.
+
+## Reconstrucción S01–S03 sobre main verificado — 19-12-2026 — validación local cerrada / NO-GO publicación inmediata
+
+main local normalizado con origen, respaldos completos verificados y regla permanente en AGENTS.md. Candidato aislado sobre Core748798f / Client2c6971a; conserva PANEL export, catálogo Attendance y creationCommand. [Reconstrucción, preservación y resultados](SYNC_CRITICAL_REBUILT_20261218.md). Sin commit/push/merge remoto/despliegue. Los resultados de la base antigua no se transfieren como validación de este árbol.
+
 ## Revisión de catálogo — correcciones locales en validación — 2026-12-13
 
 Época al retirar/reincorporar fuentes y propiedad por ejecución de known; migración de metadatos sin poda. Resultados nuevos en runs/catalog-review-fixes-20261213, pendientes de controles del build nuevo. No KPI ni publicación. El estado anterior se conserva como histórico.

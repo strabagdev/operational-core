@@ -11,7 +11,7 @@ import { createEntityRecord,updateEntityRecord,deleteEntityRecordsPermanently,de
 import { createApiEntityRecord,patchApiEntityRecord } from "./api-record-writes";
 import { getApiEntityDefinition } from "./api-entities";
 import { createAppView,getAppViewInput } from "./app-views";
-import { importEntityRecords,RECORD_ID_HEADER } from "./entity-import";
+import { importEntityRecords,RECORD_ID_HEADER,RECORD_VERSION_HEADER } from "./entity-import";
 import { saveStateUpdateWorkflow } from "./state-update-workflow";
 import { saveAttendanceWorkflowDay } from "./attendance-workflow";
 import { updateFieldOption,updateEntityField,getEntityFieldInput } from "./entity-config";
@@ -82,7 +82,7 @@ suite("authenticated revision manifest on isolated PostgreSQL",()=>{
  it("covers Excel import creation and bulk/raw update path",async()=>{
   await assertChange(f.source,async()=>{await importEntityRecords({contractId:f.contract,entityTypeId:f.source,userId:f.user,file:await imported([["Synthetic text","Synthetic link"],["Imported one",""]])});});
   const row=await prisma.entityRecord.findFirstOrThrow({where:{entityTypeId:f.source,displayName:"Imported one"}});
-  await assertChange(f.source,async()=>{await importEntityRecords({contractId:f.contract,entityTypeId:f.source,userId:f.user,file:await imported([[RECORD_ID_HEADER,"Synthetic text","Synthetic link"],[row.id,"Imported two",""]])});});
+  await assertChange(f.source,async()=>{await importEntityRecords({contractId:f.contract,entityTypeId:f.source,userId:f.user,file:await imported([[RECORD_ID_HEADER,RECORD_VERSION_HEADER,"Synthetic text","Synthetic link"],[row.id,row.updatedAt.toISOString(),"Imported two",""]])});});
  });
  it("covers actual Attendance and STATE_UPDATE writers, retaining states/context and replay",async()=>{
   const attendanceBody={clientRequestId:id("att"),date:day,entries:[{personRecordId:f.p1,statusOptionId:f.present,contextValues:{[f.extra]:f.c1}}]};

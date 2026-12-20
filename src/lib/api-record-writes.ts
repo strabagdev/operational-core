@@ -73,12 +73,14 @@ function stableStringify(value: unknown): string {
 }
 
 export async function createApiEntityRecord({
+  allowIdentityReceipt = false,
   appId,
   body,
   contractId,
   entity,
   userId,
 }: {
+  allowIdentityReceipt?: boolean;
   appId: string;
   body: unknown;
   contractId: string;
@@ -125,24 +127,22 @@ export async function createApiEntityRecord({
         userId,
       });
 
+      const created = await getApiEntityRecord({ client: tx, entityType: entity, recordId: record.id });
+      if (!created) throw new Error("CREATE_RECEIPT_READ_FAILED");
+      const receipt = { version: 1, fieldsFingerprint: stableRecordRequestHash(entity.fields), record: serializeApiEntityRecord({ fields: entity.fields, record: created }) };
       await tx.apiIdempotencyKey.update({
-        data: { entityRecordId: record.id },
-        where: {
-          externalAppId_operation_clientRequestId: {
-            clientRequestId: parsed.body.clientRequestId!,
-            externalAppId: appId,
-            operation,
-          },
-        },
+        data: { entityRecordId: record.id, completedAt: new Date(), responseBody: receipt },
+        where: { externalAppId_operation_clientRequestId: { clientRequestId: parsed.body.clientRequestId!, externalAppId: appId, operation } },
       });
-
-      return record;
+      return receipt;
     });
 
-    return { ok: true as const, replay: false as const, recordId: result.id };
+    return { ok: true as const, replay: false as const, recordId: result.record.id, record: result.record };
   } catch (error) {
     if (isUniqueIdempotencyConflict(error)) {
       const replay = await resolveIdempotentReplay({
+        allowIdentityReceipt,
+        entity,
         appId,
         clientRequestId: parsed.body.clientRequestId!,
         operation,
@@ -958,11 +958,15 @@ async function writeEntityValues(
 }
 
 async function resolveIdempotentReplay({
+  allowIdentityReceipt,
+  entity,
   appId,
   clientRequestId,
   operation,
   requestHash,
 }: {
+  allowIdentityReceipt?: boolean;
+  entity: ApiRecordEntity;
   appId: string;
   clientRequestId: string;
   operation: string;
@@ -971,6 +975,8 @@ async function resolveIdempotentReplay({
   const existing = await prisma.apiIdempotencyKey.findUnique({
     select: {
       entityRecordId: true,
+      responseBody: true,
+      completedAt: true,
       requestHash: true,
     },
     where: {
@@ -1009,11 +1015,22 @@ async function resolveIdempotentReplay({
     };
   }
 
-  return {
-    ok: true as const,
-    replay: true as const,
-    recordId: existing.entityRecordId,
-  };
+  const receipt = existing.responseBody;
+  // Old keys prove command acceptance/identity, never an original version. Do not
+  // manufacture a receipt or expose a current version as original to old Clients.
+  if(allowIdentityReceipt && receipt===null) {
+    const current=await getApiEntityRecord({entityType:entity,recordId:existing.entityRecordId});
+    if(current)return {ok:true as const,replay:true as const,identityOnly:true as const,
+      recordId:current.id,record:serializeApiEntityRecord({fields:entity.fields,record:current})};
+  }
+  if (!existing.completedAt || !isPlainObject(receipt) || receipt.version !== 1 ||
+      receipt.fieldsFingerprint !== stableRecordRequestHash(entity.fields) || !isPlainObject(receipt.record) ||
+      receipt.record.id !== existing.entityRecordId || typeof receipt.record.updatedAt !== "string" ||
+      !Number.isFinite(Date.parse(receipt.record.updatedAt)) || !isPlainObject(receipt.record.values)) {
+    return { ok: false as const, response: conflict("No existe un recibo original verificable de la creación. Conserva el cambio local para revisión.", "CREATE_RECEIPT_UNAVAILABLE") };
+  }
+  return { ok: true as const, replay: true as const, recordId: existing.entityRecordId,
+    record: receipt.record as ReturnType<typeof serializeApiEntityRecord> };
 }
 
 function patchIdempotencyOperation({

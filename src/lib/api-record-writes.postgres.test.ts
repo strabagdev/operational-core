@@ -1,8 +1,9 @@
+import { assertSyncCriticalPostgresTarget } from "../test/sync-critical-postgres";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { getApiEntityDefinition, getApiEntityRecord } from "@/lib/api-entities";
-import { patchApiEntityRecord } from "@/lib/api-record-writes";
+import { createApiEntityRecord, stableRecordRequestHash, patchApiEntityRecord } from "@/lib/api-record-writes";
 import { updateEntityRecord } from "@/lib/entity-records";
 import { prisma } from "@/lib/prisma";
 
@@ -35,11 +36,15 @@ type HeldLock = {
 };
 
 let entity: Entity;
+let validatedTarget = false;
 
 describePostgres("RECORDS PATCH PostgreSQL concurrency", () => {
   beforeAll(async () => {
-    assertLocalDatabaseTarget();
-    await assertConnectedDatabaseTarget();
+    if (!(await assertSyncCriticalPostgresTarget())) {
+      assertLocalDatabaseTarget();
+      await assertConnectedDatabaseTarget();
+    }
+    validatedTarget = true;
     await cleanup();
     await seed();
     const loaded = await getApiEntityDefinition(ids.contract, ids.entity);
@@ -48,7 +53,7 @@ describePostgres("RECORDS PATCH PostgreSQL concurrency", () => {
   }, 30000);
 
   afterAll(async () => {
-    await cleanup();
+    if (validatedTarget) await cleanup();
     await prisma.$disconnect();
   }, 30000);
 
@@ -305,6 +310,32 @@ describePostgres("RECORDS PATCH PostgreSQL concurrency", () => {
     expect(await auditCount(ids.failureRecord)).toBe(1);
     expect(await idempotencyCount(ids.failureRecord)).toBe(1);
   }, 30000);
+  it("recovers a real legacy CREATE key only as negotiated identity, without another write",async()=>{
+    const body={clientRequestId:"legacy-compat-create",values:{ubicacion:"Original"}};
+    const created=await createApiEntityRecord({appId:ids.app,body,contractId:ids.contract,entity,userId:ids.user});
+    if(!created.ok)throw Error("Fixture CREATE failed");
+    const where={externalAppId_operation_clientRequestId:{externalAppId:ids.app,operation:`record:create:${ids.contract}:${ids.entity}`,clientRequestId:body.clientRequestId}};
+    await prisma.apiIdempotencyKey.update({where,data:{responseBody:Prisma.DbNull,completedAt:null}});
+    const current=await prisma.entityRecord.update({where:{id:created.recordId},data:{displayName:"Later C",values:{update:{where:{entityRecordId_entityFieldId:{entityRecordId:created.recordId,entityFieldId:ids.field}},data:{textValue:"Later C"}}}}});
+    const count=await prisma.entityRecord.count({where:{entityTypeId:ids.entity}}),audits=await prisma.auditEvent.count({where:{entityRecordId:created.recordId}});
+    const blocked=await createApiEntityRecord({appId:ids.app,body,contractId:ids.contract,entity,userId:ids.user});expect(blocked.ok).toBe(false);
+    const recovered=await createApiEntityRecord({allowIdentityReceipt:true,appId:ids.app,body,contractId:ids.contract,entity,userId:ids.user});
+    expect(recovered).toMatchObject({ok:true,identityOnly:true,replay:true,recordId:created.recordId,record:{updatedAt:current.updatedAt.toISOString(),values:{ubicacion:"Later C"}}});
+    expect(await prisma.entityRecord.count({where:{entityTypeId:ids.entity}})).toBe(count);
+    expect(await prisma.auditEvent.count({where:{entityRecordId:created.recordId}})).toBe(audits);
+    expect(await prisma.apiIdempotencyKey.findUnique({where})).toMatchObject({responseBody:null,completedAt:null,requestHash:stableRecordRequestHash({displayName:null,values:body.values})});
+    const reused=await createApiEntityRecord({allowIdentityReceipt:true,appId:ids.app,body:{...body,values:{ubicacion:"B"}},contractId:ids.contract,entity,userId:ids.user});expect(reused.ok).toBe(false);
+    if(!reused.ok)expect((await reused.response.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
+  });
+  it("never guesses acceptance for a real legacy orphan reservation",async()=>{
+    const body={clientRequestId:"legacy-orphan-compat",values:{ubicacion:"A"}};
+    await prisma.apiIdempotencyKey.create({data:{externalAppId:ids.app,contractId:ids.contract,entityTypeId:ids.entity,operation:`record:create:${ids.contract}:${ids.entity}`,clientRequestId:body.clientRequestId,requestHash:stableRecordRequestHash({displayName:null,values:body.values})}});
+    const before=await prisma.entityRecord.count({where:{entityTypeId:ids.entity}});
+    const result=await createApiEntityRecord({allowIdentityReceipt:true,appId:ids.app,body,contractId:ids.contract,entity,userId:ids.user});expect(result.ok).toBe(false);
+    if(!result.ok)expect((await result.response.json()).error.code).toBe("IDEMPOTENCY_PENDING");
+    expect(await prisma.entityRecord.count({where:{entityTypeId:ids.entity}})).toBe(before);
+  });
+
 });
 
 type PatchSuccessBody = {

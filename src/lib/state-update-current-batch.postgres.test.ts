@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { assertSyncCriticalPostgresTarget } from "../test/sync-critical-postgres";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { writeFileSync } from "node:fs";
@@ -28,17 +30,22 @@ function begin(){queries=0;sqlMs=0;http=0;return performance.now();}
 function measured(start:number){return {http,postgresQueries:queries,postgresStatementMs:sqlMs,durationMs:Math.round((performance.now()-start)*1000)/1000};}
 suite("current batches via real HTTP route/auth and local PostgreSQL",()=>{
  beforeAll(async()=>{
+  if (!(await assertSyncCriticalPostgresTarget())) {
   const u=new URL(process.env.DATABASE_URL??"");if(u.hostname!=="127.0.0.1"||u.port!=="5432"||u.pathname!=="/opco_development"||decodeURIComponent(u.username)!=="opco_dev")throw Error("LOCAL_DATABASE_REQUIRED");
   const [dest]=await prisma.$queryRaw<Array<{database:string;role:string;address:string}>>`SELECT current_database()AS database,current_user AS role,inet_server_addr()::text AS address`;
-  expect(dest).toEqual({database:"opco_development",role:"opco_dev",address:"127.0.0.1/32"});checked=true;
+  expect(dest).toEqual({database:"opco_development",role:"opco_dev",address:"127.0.0.1/32"});  }
+  checked=true;
   (prisma as unknown as {$on(event:"query",callback:(e:{duration:number})=>void):void}).$on("query",e=>{queries++;sqlMs+=e.duration;});
   await prisma.organization.create({data:{id:f.org,name:"Synthetic batches",slug:f.org}});
-  for(const user of [f.user,f.outsider]) {await prisma.user.create({data:{id:user,email:user+"@example.invalid",passwordHash:"synthetic-no-login"}});await prisma.membership.create({data:{organizationId:f.org,userId:user,role:user===f.user?"ADMIN":"MEMBER"}});}
+  await prisma.user.createMany({data:[f.user,f.outsider].map(user=>({id:user,email:user+"@example.invalid",passwordHash:"synthetic-no-login"}))});
+  await prisma.membership.createMany({data:[f.user,f.outsider].map(user=>({organizationId:f.org,userId:user,role:user===f.user?"ADMIN" as const:"MEMBER" as const}))});
   await prisma.contract.create({data:{id:f.contract,organizationId:f.org,code:f.contract,name:"Synthetic contract",slug:f.contract}});
   const app=await prisma.externalApp.create({data:{id:f.app,organizationId:f.org,clientId:id("client"),name:"Synthetic reader",slug:id("app")}});
   await prisma.entityType.createMany({data:[f.source,f.target,f.composite].map(entity=>({id:entity,contractId:f.contract,name:"Synthetic "+entity,slug:entity,nature:entity===f.source?"MASTER":"TRANSACTION"}))});
-  for(const target of [f.target,f.composite]) {const c=target===f.composite?"c":"";for(const[field,key,type,config]of [[f.subject+c,"subject","RELATION",{targetEntityTypeId:f.source,relationKind:"ONE"}],[f.date+c,"date","DATE",{}],[f.revision+c,"revision","TEXT",{}]]as const)await prisma.entityField.create({data:{id:field,entityTypeId:target,name:key,key,type,config}});}
-  await prisma.entityField.create({data:{id:f.shift,entityTypeId:f.composite,name:"Context",key:"context",type:"SELECT"}});
+  const seedFields:Prisma.EntityFieldCreateManyInput[]=[];
+  for(const target of [f.target,f.composite]) {const c=target===f.composite?"c":"";for(const[field,key,type,config]of [[f.subject+c,"subject","RELATION",{targetEntityTypeId:f.source,relationKind:"ONE"}],[f.date+c,"date","DATE",{}],[f.revision+c,"revision","TEXT",{}]]as const)seedFields.push({id:field,entityTypeId:target,name:key,key,type,config});}
+  seedFields.push({id:f.shift,entityTypeId:f.composite,name:"Context",key:"context",type:"SELECT"});
+  await prisma.entityField.createMany({data:seedFields});
   await prisma.fieldOption.createMany({data:[{id:f.a,entityFieldId:f.shift,label:"A",value:"a"},{id:f.b,entityFieldId:f.shift,label:"B",value:"b"}]});
   f.view=await view(false);f.compound=await view(true);f.definition=(await prisma.stateUpdateIdentityDefinition.findUniqueOrThrow({where:{targetEntityTypeId:f.composite}})).id;
   await prisma.entityRecord.createMany({data:subjectIds.map((key,n)=>({id:key,entityTypeId:f.source,displayName:"Synthetic "+n}))});

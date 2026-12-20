@@ -2072,3 +2072,35 @@ Una entidad puede configurar `EntityField.config.integerReplacement` en su INTEG
 ## Entity definition: integer replacement review metadata
 
 An active INTEGER configured with integerReplacement exposes version:1, sourceFieldId and source:{id,key,name,type:"TEXT"} in its serialized config, only when the source is present in the same authorized entity definition. Inactive source fields remain excluded from the writable fields array. This read descriptor enables explicit review of old rejected commands; it does not translate client keys by label, change stored configuration or grant a write permission. The records write/idempotency protocol remains unchanged.
+
+
+## 18-12-2026 — CREATE original receipt (S01 reconstruction)
+
+`POST /api/v1/contracts/:contractId/entities/:entityTypeId/records` returns
+`{ "ok": true, "data": { "record": { ... }, "createReceiptVersion": 1 } }`.
+Status remains 201 for creation and 200 for an idempotent replay. `record` is the
+original serialized CREATE result, including its original `updatedAt`, captured and
+stored in the write transaction. A replay never substitutes a subsequent PATCH state.
+GET and PATCH responses retain their existing contracts.
+
+Reusing a different command retains the existing idempotency conflict behavior.
+A legacy key without an intact original receipt, or with an incompatible definition,
+returns 409 `CREATE_RECEIPT_UNAVAILABLE` without creating another row. The caller must
+preserve its local pending intent for explicit recovery; it must not invent another
+key to bypass this condition. Deploy Core before a Client requiring this marker.
+New Client against old Core retains an unconfirmed CREATE instead of treating the
+unversioned response as a verified ACK; that mixed deployment is not fully functional.
+See [SYNC_CRITICAL_REBUILT_20261218.md](SYNC_CRITICAL_REBUILT_20261218.md).
+
+
+## Cross-version CREATE evidence and sync capabilities — 2026-12-19
+
+GET /api/v1/contracts/:contractId/sync-capabilities uses normal contract authorization
+and no-store; version-1 capability data is additive, independent of release numbers.
+POST records optionally accepts createEvidenceAcceptance:["original-v1","identity-v1"].
+Original S01 receipts keep createReceiptVersion:1. Only opted-in Clients can recover
+old null-receipt keys as createEvidence:{version:1,kind:"identity-only",clientRequestId,
+recordId}; that response is a current representation, never the original write version.
+Old Clients keep the safe CREATE_RECEIPT_UNAVAILABLE response for those historical keys.
+Payload mismatch/orphans/corrupt modern receipts are not downgraded. No schema change.
+Full contract, legacy profile and limits: [VERSION_COMPATIBILITY.md](VERSION_COMPATIBILITY.md).

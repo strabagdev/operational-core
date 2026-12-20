@@ -492,47 +492,25 @@ export async function saveStateUpdateWorkflow({
     });
   }
 
-  const idempotency = await registerStateUpdateIdempotency({
-    appId,
-    appViewId,
-    body: parsed.body,
-    contractId,
-    targetEntityTypeId: context.context.targetEntityType.id,
-    timing,
-    userId,
-  });
-  timing?.mark("idempotency_lookup");
-
-  if (!idempotency.ok) {
-    return idempotency;
+  try {
+    return await prisma.$transaction(async transaction => {
+      const scoped = { ...context.context, transaction };
+      const idempotency = await registerStateUpdateIdempotency({ appId, appViewId, body: parsed.body, contractId,
+        targetEntityTypeId: scoped.targetEntityType.id, timing, userId, transaction });
+      timing?.mark("idempotency_lookup");
+      const result = await saveStateUpdateEntry({ appId, context: scoped, contractId, idempotencyKey: idempotency.key, input: parsed.body, timing, userId });
+      timing?.mark("transaction_write");
+      return { ok: true as const, data: stateUpdateResponseData(scoped, result.result) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  } catch (error) {
+    // A uniqueness violation aborts PostgreSQL's transaction. Read the winner only after rollback.
+    if (isIdempotencyConflict(error) && parsed.body.clientRequestId) {
+      return resolveStateUpdateIdempotencyReplay({ appId, clientRequestId: parsed.body.clientRequestId,
+        operation: stateUpdateIdempotencyOperation({ appViewId, contractId }),
+        requestHash: canonicalStateUpdateRequestHash({ appViewId, body: parsed.body, contractId, userId }), timing });
+    }
+    return mapStateUpdateException(error, { context: context.context, input: parsed.body });
   }
-
-  if (idempotency.replay) {
-    return { ok: true as const, data: idempotency.data };
-  }
-
-  const result = await saveStateUpdateEntry({
-    appId,
-    context: context.context,
-    contractId,
-    idempotencyKey: idempotency.key,
-    input: parsed.body,
-    timing,
-    userId,
-  }).catch((error) => mapStateUpdateException(error, {
-    context: context.context,
-    input: parsed.body,
-  }));
-  timing?.mark("transaction_write");
-
-  if (!result.ok) {
-    return result;
-  }
-
-  return {
-    ok: true as const,
-    data: stateUpdateResponseData(context.context, result.result),
-  };
 }
 
 export async function saveStateUpdateEntry(args: {
@@ -2515,6 +2493,7 @@ async function registerStateUpdateIdempotency({
   targetEntityTypeId,
   timing,
   userId,
+  transaction,
 }: {
   appId: string;
   appViewId: string;
@@ -2523,6 +2502,7 @@ async function registerStateUpdateIdempotency({
   targetEntityTypeId: string;
   timing?: StateUpdateWorkflowTiming;
   userId: string;
+  transaction: Prisma.TransactionClient;
 }) {
   if (!body.clientRequestId) {
     return { key: null, ok: true as const, replay: false as const };
@@ -2541,40 +2521,10 @@ async function registerStateUpdateIdempotency({
     requestHash,
   };
 
-  try {
-    timing?.mark("idempotency_reserve_start");
-    await prisma.apiIdempotencyKey.create({
-      data: {
-        clientRequestId: body.clientRequestId,
-        contractId,
-        entityTypeId: targetEntityTypeId,
-        externalAppId: appId,
-        operation,
-        requestHash,
-      },
-    });
-    timing?.mark("idempotency_reserve");
-
-    return { key, ok: true as const, replay: false as const };
-  } catch (error) {
-    if (!isIdempotencyConflict(error)) {
-      throw error;
-    }
-
-    const replay = await resolveStateUpdateIdempotencyReplay({
-      appId,
-      clientRequestId: body.clientRequestId,
-      operation,
-      requestHash,
-      timing,
-    });
-
-    if (!replay.ok) {
-      return replay;
-    }
-
-    return { key, ok: true as const, replay: true as const, data: replay.data };
-  }
+  timing?.mark("idempotency_reserve_start");
+  await transaction.apiIdempotencyKey.create({ data: { clientRequestId: body.clientRequestId, contractId, entityTypeId: targetEntityTypeId, externalAppId: appId, operation, requestHash } });
+  timing?.mark("idempotency_reserve");
+  return { key, ok: true as const, replay: false as const };
 }
 
 function stateUpdateIdempotencyOperation({

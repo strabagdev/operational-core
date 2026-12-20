@@ -148,6 +148,7 @@ beforeEach(() => {
     displayName: "EQ-001",
     id: "record_1",
   } as never);
+  vi.mocked(prisma.entityRecord.findFirst).mockResolvedValue({ id: "record_1", displayName: "EQ-001", updatedAt: new Date("2026-12-18T00:00:00Z"), values: [], outgoingRelations: [] } as never);
   vi.mocked(prisma.entityRecord.findMany).mockResolvedValue([] as never);
   vi.mocked(prisma.entityRecord.update).mockResolvedValue({
     displayName: "EQ-001",
@@ -174,7 +175,7 @@ describe("api record writes", () => {
       userId: "user_1",
     });
 
-    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false });
+    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false, record: { id: "record_1", displayName: "EQ-001", updatedAt: "2026-12-18T00:00:00.000Z", values: { codigo: null, nota: null } } });
     expect(prisma.apiIdempotencyKey.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         clientRequestId: "client-request-1",
@@ -215,7 +216,7 @@ describe("api record writes", () => {
       userId: "user_1",
     });
 
-    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false });
+    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false, record: { id: "record_1", displayName: "EQ-001", updatedAt: "2026-12-18T00:00:00.000Z", values: { codigo: null, departamento: null } } });
     expect(prisma.entityRecord.findMany).toHaveBeenCalledWith({
       select: expect.any(Object),
       where: {
@@ -264,7 +265,7 @@ describe("api record writes", () => {
       userId: "user_1",
     });
 
-    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false });
+    expect(result).toEqual({ ok: true, recordId: "record_1", replay: false, record: { id: "record_1", displayName: "EQ-001", updatedAt: "2026-12-18T00:00:00.000Z", values: { departamento: null } } });
     expect(prisma.entityRecord.create).toHaveBeenCalledWith({
       data: {
         displayName: "Plan de emergencias",
@@ -401,6 +402,7 @@ describe("api record writes", () => {
     vi.mocked(prisma.apiIdempotencyKey.create).mockRejectedValueOnce(p2002());
     vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValueOnce({
       entityRecordId: "record_1",
+      completedAt: new Date(), responseBody: { version:1, fieldsFingerprint: stableRecordRequestHash((entity as unknown as {fields:unknown}).fields), record:{ id:"record_1",displayName:"A",updatedAt:"2026-12-18T00:00:00Z",values:{} } },
       requestHash,
     } as never);
 
@@ -415,7 +417,7 @@ describe("api record writes", () => {
       userId: "user_1",
     });
 
-    expect(result).toEqual({ ok: true, recordId: "record_1", replay: true });
+    expect(result).toEqual({ ok: true, recordId: "record_1", replay: true, record: { id: "record_1", displayName: "A", updatedAt: "2026-12-18T00:00:00Z", values: {} } });
     expect(prisma.entityRecord.create).not.toHaveBeenCalled();
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();
   });
@@ -468,6 +470,7 @@ describe("api record writes", () => {
     }) as never);
     vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValue({
       entityRecordId: "record_1",
+      completedAt: new Date(), responseBody: {version:1, fieldsFingerprint: stableRecordRequestHash((entity as unknown as {fields:unknown}).fields),record:{id:"record_1",displayName:"A",updatedAt:"2026-12-18T00:00:00Z",values:{}}},
       requestHash,
     } as never);
 
@@ -1037,3 +1040,38 @@ function patchApiEntityRecord(input:Parameters<typeof patchImpl>[0]) {
   prismaMock.entityType.findFirst.mockResolvedValue(input.entity);
   return patchImpl(input);
 }
+
+describe("S01 durable CREATE replay", () => {
+  const command = { appId: "app_1", body: { clientRequestId: "lost-response", values: { codigo: "EQ-001" } }, contractId: "contract_1", entity, userId: "user_1" };
+  it("returns the original receipt without reading the current C representation", async () => {
+    const record = { id: "record_1", displayName: "Original A", updatedAt: "2026-12-18T00:00:00.000Z", values: {} };
+    vi.mocked(prisma.apiIdempotencyKey.create).mockRejectedValueOnce(p2002());
+    vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValueOnce({ entityRecordId: record.id, requestHash: stableRecordRequestHash({ displayName: null, values: command.body.values }), responseBody: { version: 1, fieldsFingerprint: stableRecordRequestHash((entity as unknown as {fields:unknown}).fields), record }, completedAt: new Date() } as never);
+    const result = await createApiEntityRecord(command);
+    expect(result).toMatchObject({ ok: true, replay: true, record });
+    expect(prisma.entityRecord.findFirst).not.toHaveBeenCalled();
+  });
+  it("fails safely for legacy keys without an original version", async () => {
+    vi.mocked(prisma.apiIdempotencyKey.create).mockRejectedValueOnce(p2002());
+    vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValueOnce({ entityRecordId: "record_1", requestHash: stableRecordRequestHash({ displayName: null, values: command.body.values }) } as never);
+    const result = await createApiEntityRecord(command);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect((await result.response.json()).error.code).toBe("CREATE_RECEIPT_UNAVAILABLE");
+  });
+  it("returns legacy acceptance only as opt-in identity and never fabricates a receipt",async()=>{
+    vi.mocked(prisma.apiIdempotencyKey.create).mockRejectedValueOnce(p2002());
+    vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValueOnce({entityRecordId:"record_1",requestHash:stableRecordRequestHash({displayName:null,values:command.body.values}),responseBody:null,completedAt:null} as never);
+    const result=await createApiEntityRecord({...command,allowIdentityReceipt:true});
+    expect(result).toMatchObject({ok:true,replay:true,identityOnly:true,recordId:"record_1"});
+    expect(prisma.apiIdempotencyKey.update).not.toHaveBeenCalled();
+    expect(prisma.entityRecord.create).not.toHaveBeenCalled();
+  });
+  it("does not downgrade a damaged modern receipt to legacy identity",async()=>{
+    vi.mocked(prisma.apiIdempotencyKey.create).mockRejectedValueOnce(p2002());
+    vi.mocked(prisma.apiIdempotencyKey.findUnique).mockResolvedValueOnce({entityRecordId:"record_1",requestHash:stableRecordRequestHash({displayName:null,values:command.body.values}),responseBody:{version:1},completedAt:new Date()} as never);
+    const result=await createApiEntityRecord({...command,allowIdentityReceipt:true});expect(result.ok).toBe(false);
+    if(!result.ok)expect((await result.response.json()).error.code).toBe("CREATE_RECEIPT_UNAVAILABLE");
+    expect(prisma.entityRecord.findFirst).not.toHaveBeenCalled();
+  });
+
+});

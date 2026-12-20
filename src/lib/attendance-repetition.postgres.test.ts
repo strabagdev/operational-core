@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "./prisma";
+import {createApiEntityRecord,patchApiEntityRecord} from "./api-record-writes";
+import {getApiEntityDefinition,getApiEntityRecord} from "./api-entities";
 import { createEntityRecord } from "./entity-records";
 import { createAppView, updateAppView, getAppViewInput } from "./app-views";
 import { getAttendanceWorkflowDay, saveAttendanceWorkflowDay } from "./attendance-workflow";
@@ -22,6 +24,66 @@ function result(response: Awaited<ReturnType<typeof save>>) {
 }
 async function rows(person: string, date = day) { return prisma.entityRecord.findMany({ where: { entityTypeId: f.target, outgoingRelations: { some: { sourceFieldId: f.subject, targetRecordId: person } }, values: { some: { entityFieldId: f.date, dateValue: new Date(date + "T00:00:00Z") } } }, include: { outgoingRelations: true, values: true } }); }
 suite("Attendance repetition on isolated PostgreSQL", () => {
+    for (const stage of ["idempotency_reserve", "create_entity_record", "create_audit_event", "create_idempotency_finalize"]) {
+      it("S02 rolls back reservation and retries exactly after " + stage, async () => {
+        const command = body("rollback_" + stage, people[10], { date: "2026-12-" + (18 + ["idempotency_reserve", "create_entity_record", "create_audit_event", "create_idempotency_finalize"].indexOf(stage)) });
+        let injected = false;
+        await saveStateUpdateWorkflow({ appId:f.app,appViewId:view,contractId:f.contract,userId:f.user,body:command,
+          timing:{mark(name:string){if(name===stage&&!injected){injected=true;throw Error("S02_INJECTED");}}} as never
+        }).catch(() => undefined);
+        expect(injected).toBe(true);
+        expect(await prisma.apiIdempotencyKey.count({where:{externalAppId:f.app,clientRequestId:command.clientRequestId}})).toBe(0);
+        const retried = result(await save(command));
+        expect(["CREATED", "UNCHANGED"]).toContain(retried.result);
+      });
+    }
+    it("S01 original CREATE receipt survives C, concurrent replay and stale B PATCH",async()=>{
+      const entity=await getApiEntityDefinition(f.contract,f.source);if(!entity)throw Error("fixture");
+      const command={appId:f.app,contractId:f.contract,entity,userId:f.user,body:{clientRequestId:id("s01-create"),displayName:"A",values:{}}};
+      const created=await createApiEntityRecord(command);if(!created.ok)throw Error("create");
+      const changed=await patchApiEntityRecord({...command,recordId:created.record.id,body:{clientRequestId:id("s01-C"),expectedUpdatedAt:created.record.updatedAt,displayName:"C",values:{}}});
+      expect(changed.ok).toBe(true);
+      const replays=await Promise.all([createApiEntityRecord(command),createApiEntityRecord(command)]);
+      for(const replay of replays){expect(replay).toMatchObject({ok:true,replay:true,record:created.record});}
+      const stale=await patchApiEntityRecord({...command,recordId:created.record.id,body:{clientRequestId:id("s01-B"),expectedUpdatedAt:created.record.updatedAt,displayName:"B",values:{}}});
+      expect(stale.ok).toBe(true);if(stale.ok && "directResponse" in stale)expect(stale.directResponse?.status).toBe(409);
+      expect((await getApiEntityRecord({entityType:entity,recordId:created.record.id}))?.displayName).toBe("C");
+      expect(await prisma.entityRecord.count({where:{entityTypeId:f.source,id:created.record.id}})).toBe(1);
+    });
+    for(const stage of ["update_delete_values","update_write_values","update_entity_record","update_audit_event","update_idempotency_finalize"]){
+      it("S02 rollback and exact retry during "+stage,async()=>{
+        const date="2026-12-"+(10+["update_delete_values","update_write_values","update_entity_record","update_audit_event","update_idempotency_finalize"].indexOf(stage));
+        const base=result(await save(body("base_"+stage,people[11],{date})));if(base.result!=="CREATED")throw Error("fixture");
+        const command=body("update_"+stage,people[11],{date,overwrite:true,expectedUpdatedAt:base.updatedAt,states:{[f.status]:f.b}});
+        let injected=false;
+        await saveStateUpdateWorkflow({appId:f.app,appViewId:view,contractId:f.contract,userId:f.user,body:command,timing:{mark(name:string){if(name===stage&&!injected){injected=true;throw Error("S02_UPDATE_INJECTED");}}} as never}).catch(()=>undefined);
+        expect(injected).toBe(true);
+        expect(await prisma.apiIdempotencyKey.count({where:{externalAppId:f.app,clientRequestId:command.clientRequestId}})).toBe(0);
+        expect(result(await save(command)).result).toBe("UPDATED");
+        expect(result(await save(command)).result).toBe("UPDATED");
+        expect(await prisma.auditEvent.count({where:{entityRecordId:base.recordId,action:"RECORD_UPDATED"}})).toBe(1);
+      });
+    }
+    for(const table of ["EntityRecord","AuditEvent","ApiIdempotencyKey"]){
+      it("S02 actual PostgreSQL failure in "+table+" rolls back reservation and mutation",async()=>{
+        const command=body("sql_failure_"+table,people[9],{date:"2026-12-"+String(1+["EntityRecord","AuditEvent","ApiIdempotencyKey"].indexOf(table)).padStart(2,"0")});
+        const functionName=id("fail_"+table).toLowerCase();
+        // Identifiers/literals are exclusively this test's generated alphanumeric IDs.
+        await prisma.$executeRawUnsafe(`CREATE FUNCTION "${functionName}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."entityTypeId"='${f.target}' THEN RAISE EXCEPTION 'S02_POSTGRES_INJECTED'; END IF; RETURN NEW; END $$`);
+        await prisma.$executeRawUnsafe(`CREATE TRIGGER "${functionName}" BEFORE ${table==="ApiIdempotencyKey"?"UPDATE":"INSERT"} ON "${table}" FOR EACH ROW EXECUTE FUNCTION "${functionName}"()`);
+        try {
+          const failed=await save(command);expect(failed.ok).toBe(false);if(!failed.ok)expect(failed.response.status).toBe(500);
+          expect(await prisma.apiIdempotencyKey.count({where:{externalAppId:f.app,clientRequestId:command.clientRequestId}})).toBe(0);
+        } finally {
+          await prisma.$executeRawUnsafe(`DROP TRIGGER "${functionName}" ON "${table}"`);
+          await prisma.$executeRawUnsafe(`DROP FUNCTION "${functionName}"()`);
+        }
+        const confirmed=result(await save(command));expect(confirmed.result).toBe("CREATED");
+        if(confirmed.result!=="CREATED")throw Error("fixture");
+        expect(await prisma.auditEvent.count({where:{entityRecordId:confirmed.recordId,action:"RECORD_CREATED"}})).toBe(1);
+        expect(result(await save(command))).toEqual(confirmed);
+      });
+    }
     beforeAll(async () => {
         const url = new URL(process.env.DATABASE_URL ?? "");
         if (url.hostname !== "127.0.0.1" || url.port !== "25432" || url.pathname !== "/repetition_test" || decodeURIComponent(url.username) !== "repetition_owner")

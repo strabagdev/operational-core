@@ -537,6 +537,7 @@ describe("POST /api/v1/contracts/[contractId]/entities/[entityTypeId]/records", 
     expect(json).toEqual({
       ok: true,
       data: {
+        createReceiptVersion: 1,
         record: {
           displayName: "EQ-001",
           id: "record_1",

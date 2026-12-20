@@ -42,7 +42,8 @@ const report=()=>reportGET(request("from="+day+"&to="+day),{params:Promise.resol
 function deferred(){let resolve!:()=>void;const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve};}
 suite("revision-bound business reads on isolated PostgreSQL",()=>{
  beforeAll(async()=>{
-  const u=new URL(process.env.DATABASE_URL??"");if(u.hostname!=="127.0.0.1"||u.port!=="19543"||u.pathname!=="/opco_revision_shadow")throw Error("ISOLATED_REVISION_DATABASE_REQUIRED");
+  const u=new URL(process.env.DATABASE_URL??"");const isolated=process.env.SYNC_CRITICAL_PG==="1";
+  if(u.hostname!=="127.0.0.1" || (isolated ? (u.port!=="25432"||u.pathname!=="/repetition_test"||u.username!=="repetition_owner") : (u.port!=="19543"||u.pathname!=="/opco_revision_shadow")))throw Error("ISOLATED_REVISION_DATABASE_REQUIRED");
   await prisma.organization.create({data:{id:f.org,name:"Synthetic shadow",slug:f.org}});
   for(const user of[f.user,f.member]){await prisma.user.create({data:{id:user,email:user+"@example.invalid",passwordHash:"synthetic-no-login"}});await prisma.membership.create({data:{organizationId:f.org,userId:user,role:user===f.user?"ADMIN":"MEMBER"}});}
   await prisma.externalApp.create({data:{id:f.app,organizationId:f.org,clientId:f.app,name:"Synthetic app",slug:f.app}});
@@ -92,6 +93,17 @@ suite("revision-bound business reads on isolated PostgreSQL",()=>{
  it("requires an expected revision after page one and accepts unchanged pages",async()=>{
   const first=await read(await records());expect((await records("page=2&pageSize=1")).status).toBe(409);
   const second=await records("page=2&pageSize=1&expectedReadRevision="+first.readRevision.revision);expect(second.status).toBe(200);const body=await read(second);expect(body.readRevision.revision).toBe(first.readRevision.revision);expect(body.readRevision.requestFingerprint).not.toBe(first.readRevision.requestFingerprint);
+ });
+ it("S03 refuses page two after insertion or reordering in actual records GET",async()=>{
+  const beforeInsert=await read(await records());
+  const inserted=await prisma.entityRecord.create({data:{entityTypeId:f.source,displayName:"Synthetic insertion"}});
+  try {expect((await records("page=2&pageSize=1&expectedReadRevision="+beforeInsert.readRevision.revision)).status).toBe(409);}
+  finally {await prisma.entityRecord.delete({where:{id:inserted.id}});}
+  const original=await prisma.entityRecord.findUniqueOrThrow({where:{id:f.p1}}),beforeOrder=await read(await records());
+  try {
+    await prisma.entityRecord.update({where:{id:f.p1},data:{displayName:"ZZZ Synthetic new order"}});
+    expect((await records("page=2&pageSize=1&expectedReadRevision="+beforeOrder.readRevision.revision)).status).toBe(409);
+  } finally {await prisma.entityRecord.update({where:{id:f.p1},data:{displayName:original.displayName}});}
  });
  it("rejects mixed pages after deletion without returning a partial success",async()=>{
   const row=await prisma.entityRecord.create({data:{entityTypeId:f.source,displayName:"Synthetic temporary page"}});const first=await read(await records());await prisma.entityRecord.delete({where:{id:row.id}});

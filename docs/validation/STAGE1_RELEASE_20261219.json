@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-19",
+  "technical": "GO scoped S01-S03",
+  "operational": "NO-GO",
+  "reuse": {
+    "client": {
+      "comparedFiles": 542,
+      "differences": [],
+      "closureArchiveSha256": "f73d8ae2b5ffeb5ae0ee78e5f0948b58c400318f03b51c54eb2ab45a6917faff",
+      "dependencyInstallPerformed": false
+    },
+    "core": {
+      "comparedFiles": 476,
+      "differences": [],
+      "closureArchiveSha256": "9b4783dadcada2ba3759b756fb1e02e1bbe87631065bcf9c12256c8e908f1785",
+      "dependencyInstallPerformed": false
+    }
+  },
+  "captures": {
+    "production": {
+      "n": 30,
+      "p50": 151.01,
+      "p95": 187.61,
+      "p99": 232.32,
+      "max": 232.32,
+      "pending": 30,
+      "reopenByteIdentical": true,
+      "integrity": "ok",
+      "remoteCounts": {
+        "subjects": 130,
+        "events": 217,
+        "attendance": 0,
+        "records": 0
+      }
+    },
+    "candidate": {
+      "n": 30,
+      "p50": 149.16,
+      "p95": 192.26,
+      "p99": 358.04,
+      "max": 358.04,
+      "pending": 30,
+      "reopenByteIdentical": true,
+      "integrity": "ok",
+      "remoteCounts": {
+        "subjects": 130,
+        "events": 217,
+        "attendance": 0,
+        "records": 0
+      }
+    }
+  },
+  "preparation": {
+    "isolated/A/production": {
+      "n": 5,
+      "completed": 5,
+      "p50": 7258,
+      "p95": 9458,
+      "max": 9458
+    },
+    "isolated/A/candidate": {
+      "n": 5,
+      "completed": 5,
+      "p50": 6443,
+      "p95": 7707,
+      "max": 7707
+    },
+    "isolated/B/production": {
+      "n": 5,
+      "completed": 5,
+      "p50": 7273,
+      "p95": 7885,
+      "max": 7885
+    },
+    "isolated/B/candidate": {
+      "n": 5,
+      "completed": 5,
+      "p50": 7383,
+      "p95": 7960,
+      "max": 7960
+    },
+    "concurrent/A/production": {
+      "n": 5,
+      "completed": 5,
+      "p50": 16744,
+      "p95": 19309,
+      "max": 19309
+    },
+    "concurrent/A/candidate": {
+      "n": 5,
+      "completed": 5,
+      "p50": 13217,
+      "p95": 16231,
+      "max": 16231
+    },
+    "concurrent/B/production": {
+      "n": 5,
+      "completed": 5,
+      "p50": 16616,
+      "p95": 20033,
+      "max": 20033
+    },
+    "concurrent/B/candidate": {
+      "n": 5,
+      "completed": 5,
+      "p50": 14686,
+      "p95": 19550,
+      "max": 19550
+    }
+  },
+  "protectedCore": {
+    "sourceArchiveSha256": "3e319320724f080364129dfeda2a4a3d852db5512f4c2a1717159528eaeb9a86",
+    "compared": 472,
+    "differences": [],
+    "buildId": "n5a1cYpe7OFx_Y2Slu7Kl",
+    "schemaMatchesCurrent": true
+  },
+  "newClientBuild": {
+    "exit": 0,
+    "entry": "entry-c503c763e4491163e49c893f33557a66.js",
+    "entrySha256": "a0df6da12d7fedf0bc5af709078fe65270cd375a5aae782cf8130b624824f5be",
+    "diagnosticHooksAbsent": true,
+    "api": "https://web.opco.cl",
+    "gitCommitReleaseAssigned": false,
+    "source": "candidate without R1, copied outside worktree"
+  },
+  "testsWereNotRerun": true,
+  "originalTimeoutsStillFail": true,
+  "R1Excluded": true,
+  "S07Implemented": false,
+  "productionWrites": false
+}
