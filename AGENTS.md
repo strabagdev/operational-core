@@ -8,6 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Método de trabajo permanente
+
+Lee [Método de trabajo en OPCO](docs/METODO_DE_TRABAJO.md) al iniciar una tarea. Simplifica sin perder funcionalidades productivas. Reutiliza evidencia vigente, evita diagnósticos repetidos y resuelve el objetivo en la misma intervención cuando sea posible. Respeta el plazo y los controles obligatorios. No abras frentes adicionales.
+
 # Project
 
 - Nombre: Opco / operational-core.
