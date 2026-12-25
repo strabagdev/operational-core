@@ -6,7 +6,7 @@ export async function attendanceCreationCommands(scope: {
   if (!scope.appId || !recordIds.length) return result;
   const rows = await prisma.apiIdempotencyKey.findMany({where:{externalAppId:scope.appId,
     contractId:scope.contractId,entityTypeId:scope.targetEntityTypeId,
-    operation:`workflow:state-update:${scope.contractId}:${scope.appViewId}`,
+    operation:{in:[`workflow:state-update:${scope.contractId}:${scope.appViewId}`,`workflow:state-update-resolution:${scope.contractId}:${scope.appViewId}`]},
     entityRecordId:{in:[...new Set(recordIds)]},completedAt:{not:null}},
     select:{entityRecordId:true,clientRequestId:true,responseBody:true}});
   const ambiguous = new Set<string>();

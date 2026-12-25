@@ -1,3 +1,15 @@
+## Publicación controlada A01.1 + S07 — 25-12-2026
+
+FACT permanece desactivado. [Alcance, actualización, compatibilidad y rollback](PUBLICATION_A011_S07_20261225.md). Identidad y resultados efectivos se registran en el informe de cierre externo.
+
+## Etapa 4 S07.1 — integración sobre V2.1, sin publicación
+
+Integración completa para S07.2; bases Client e7804aa / Core4fa0fa5 publicadas intactas.406 pruebas Client y32 Core dirigidas, tipos y diff-check aprobados; Chromium/OPFS dos perfiles. No GO de publicación ni comparación de latencia. [Informe y límites](S071_INTEGRATION_20261222.md). Los apartados siguientes son históricos.
+
+## Etapa 3 S07 — validación local final / NO-GO
+
+Bases publicadas preservadas: Client `a5f2c97dc27786de67955e603967cc694bbd9669`, Core `4fa0fa578e2844e2988a4ea471d9891991e5279e`. Implementación genérica STATE/FACT, recibos propios, conflictos durables y resolución explícita en infraestructura compartida. Core 1637 y Client 3301 aprobadas; 178 integraciones PostgreSQL pertinentes y 74 opt-in Client aparte; Chromium/OPFS y barreras reales verificadas. **No cerrado para publicación: regresión online equivalente frente a V3.** Sin commit/push/merge/despliegue ni cambios productivos. [Informe, trece respuestas y bloqueo](S07_VALIDATION_20261221.md), [arquitectura](S07_INDEPENDENT_OPERATIONS.md). Las secciones siguientes conservan historia.
+
 ## Etapa 1 S01–S03 — cierre definitivo — 19-12-2026
 
 **GO técnico acotado / NO-GO operacional.** S01/S02/S03 cerrados y validados; candidato sin R1/R2, suites idénticas reutilizadas, comparación focalizada frente a producción y build normal comprobados. S07 ALTA pendiente exige decisión explícita; faltan respaldo fresco/restore PG18 aislado autorizado y preflight público. Fuentes y evidencia preservadas fuera del producto, sin commit ni despliegue. [Informe definitivo](STAGE1_RELEASE_20261219.md), [procedimiento](STAGE1_OPERATIONS_20261219.md), [S07](SYNC_FINDINGS.md). Los apartados siguientes conservan historia de variantes anteriores; no describen el candidato definitivo.

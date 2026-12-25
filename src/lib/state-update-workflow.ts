@@ -1,3 +1,4 @@
+import { isOperationalFact, operationPolicyKey, operationPoliciesEqual, type OperationIntegrity, type IndependentOperation, type OperationReceipt } from "./operation-integrity";
 import { operationalDayContract, verifyOperationalDay } from "./operational-day-server";
 import { OperationalCalendarError, type OperationalCalendar, type OperationalDayCommand } from "./operational-calendar";
 import { assertCaptureCommand, captureTimeContract, captureTimeRead, protectCaptureValues, validCaptureInstant, type CaptureTimeConfig, type CaptureTimeCommand, type CaptureTimeRead } from "./capture-time";
@@ -84,6 +85,8 @@ type StateUpdateIdempotencyKey = {
 };
 
 export type StateUpdateContext = {
+  independentIntent?: {version:1; operatorUserId:string; clientRequestId:string; policyKey:string; original:Record<string,unknown>; receivedAt:string};
+  independentException?: {intentRequestId:string; existingRecordId:string; resolvedBy:string; resolvedAt:string};
   transaction?: Prisma.TransactionClient;
   schedulePolicy?: ScheduleConsumer;
   scheduleApplication?: ScheduleApplication;
@@ -99,6 +102,7 @@ export type StateUpdateContext = {
 };
 
 export type StateUpdateInput = {
+  independentOperation?: IndependentOperation;
   captureTime?: CaptureTimeCommand;
   operationalDay?: OperationalDayCommand;
   repetitionPolicy?: AttendanceRepetitionPolicy;
@@ -131,13 +135,13 @@ export type StateUpdateResult = (
         requestedOptionId?: string;
         requestedLabel?: string;
       }>;
-      conflictReason?: "CURRENT_VALUE_DIFFERS" | "EXPECTED_UPDATED_AT_MISMATCH";
-      existing: { recordId: string; updatedAt: string; stateValues?: Array<{fieldId:string;value?:unknown;optionId:string|null;label:string|null}>; extraValues?: Record<string,unknown>; extraValuesFormat?: "field-value" };
+      conflictReason?: "CURRENT_VALUE_DIFFERS" | "EXPECTED_UPDATED_AT_MISMATCH" | "INDEPENDENT_OPERATION";
+      existing: { eventOccurredAt?:string; recordId: string; updatedAt: string; stateValues?: Array<{fieldId:string;value?:unknown;optionId:string|null;label:string|null}>; extraValues?: Record<string,unknown>; extraValuesFormat?: "field-value" };
       requested: { states: Record<string, unknown> };
       result: "CONFLICT";
       subjectRecordId: string;
     }
-  | { code: string; message: string; result: "ERROR"; subjectRecordId: string }) & { captureTime?: CaptureTimeRead; scheduleApplication?: ScheduleApplication; writeCommand?: WorkflowWriteCommand };
+  | { code: string; message: string; result: "ERROR"; subjectRecordId: string }) & { operationReceipt?:OperationReceipt; captureTime?: CaptureTimeRead; scheduleApplication?: ScheduleApplication; writeCommand?: WorkflowWriteCommand };
 
 export type StateUpdateWorkflowTiming = {
   mark(phase: string): void;
@@ -148,6 +152,7 @@ const latestStateUpdatePageSize = 20;
 const latestStateUpdateMaxPageSize = 100;
 
 export function attendanceStateUpdateConfig(config: {
+  operationIntegrity?:OperationIntegrity;
   captureTime?: CaptureTimeConfig;
   operationalCalendar?: OperationalCalendar;
   repetitionPolicy?: AttendanceRepetitionPolicy;
@@ -170,6 +175,7 @@ export function attendanceStateUpdateConfig(config: {
     type: "WORKFLOW",
     workflowKey: "state-update",
     attendanceRepetitionPolicy: config.repetitionPolicy ?? "ONE_PER_DAY",
+    ...(config.operationIntegrity?{operationIntegrity:config.operationIntegrity}:{}),
     ...(config.captureTime ? { captureTime: config.captureTime } : {}),
     ...(config.operationalCalendar ? { operationalCalendar: config.operationalCalendar } : {}),
     ...(config.codeSearch ? { codeSearch: config.codeSearch } : {}),
@@ -212,6 +218,16 @@ async function prepareCompositeRead(context: StateUpdateContext, raw: unknown, d
     context.composite.identity = identity;
     const slots = await prisma.stateUpdateIdentitySlot.findMany({ where: { ...(subjectRecordIds ? { subjectRecordId: { in: subjectRecordIds } } : {}), definitionId: d.id, date: new Date(date+"T00:00:00.000Z"), contextKey: identityContextKey(identity.values), recordId: { not: null } }, select: { recordId: true } });
     context.composite.recordIds = slots.flatMap(s => s.recordId ? [s.recordId] : []);
+    // Exception facts have their own records; they never replace the regular identity slot.
+    if(isOperationalFact(context.config)){
+      const exceptions=await prisma.auditEvent.findMany({where:{contractId:definition.contractId,entityTypeId:context.targetEntityType.id,action:"RECORD_CREATED",AND:[
+        {metadata:{path:["independentOperation","classification"],equals:"EXCEPTION"}},
+        {metadata:{path:["independentOperation","appViewId"],equals:context.appView.id}},
+        {metadata:{path:["independentOperation","date"],equals:date}},
+        {metadata:{path:["independentOperation","identity"],equals:JSON.parse(JSON.stringify(identity))}},
+      ]},select:{entityRecordId:true}});
+      context.composite.recordIds.push(...exceptions.flatMap(row=>row.entityRecordId?[row.entityRecordId]:[]));
+    }
     return { ok: true as const };
   } catch { return writeError("INVALID_COMPOSITE_IDENTITY", "La fecha o los campos de identidad están incompletos o son inválidos."); }
 }
@@ -235,6 +251,7 @@ async function saveCompositeWorkflow({ appId, appViewId, contractId, userId, con
     if (replay) {
       if (replay.requestHash !== requestHash) return { ok: false as const, response: conflict("clientRequestId ya fue usado con otro payload.", "IDEMPOTENCY_KEY_REUSED") };
       if (!replay.completedAt || !isStateUpdateReplayData(replay.responseBody)) return writeError("IDEMPOTENCY_INCOMPLETE", "Resultado anterior no verificable.");
+      const review=unverifiedIndependentReplay(isOperationalFact(context.config),input.clientRequestId!,replay.responseBody);if(review)return {ok:false as const,response:review};
       return { ok: true as const, data: replay.responseBody as unknown as ReturnType<typeof stateUpdateResponseData> };
     }
     let scheduleApplication: ScheduleApplication | undefined;
@@ -507,7 +524,7 @@ export async function saveStateUpdateWorkflow({
     if (isIdempotencyConflict(error) && parsed.body.clientRequestId) {
       return resolveStateUpdateIdempotencyReplay({ appId, clientRequestId: parsed.body.clientRequestId,
         operation: stateUpdateIdempotencyOperation({ appViewId, contractId }),
-        requestHash: canonicalStateUpdateRequestHash({ appViewId, body: parsed.body, contractId, userId }), timing });
+        requestHash: canonicalStateUpdateRequestHash({ appViewId, body: parsed.body, contractId, userId }), timing, independentFact:isOperationalFact(context.context.config) });
     }
     return mapStateUpdateException(error, { context: context.context, input: parsed.body });
   }
@@ -522,8 +539,13 @@ export async function saveStateUpdateEntry(args: {
   timing?: StateUpdateWorkflowTiming;
   userId: string;
 }): Promise<{ ok: true; result: StateUpdateResult }> {
+  if(isOperationalFact(args.context.config)&&!args.input.clientRequestId)return {ok:true,result:{result:"ERROR",code:"OPERATION_IDENTITY_REQUIRED",message:"Actualiza el cliente para conservar la identidad de tu operación.",subjectRecordId:args.input.subjectRecordId}};
   return withStateUpdateWriteIdentity(args.context, args.input, args.contractId, async context => {
+    if(isOperationalFact(context.config)&&args.input.clientRequestId){
+      context.independentIntent={version:1,operatorUserId:args.userId,clientRequestId:args.input.clientRequestId,policyKey:args.input.independentOperation?.policyKey??operationPolicyKey(context.config),original:JSON.parse(JSON.stringify(args.input)),receivedAt:new Date().toISOString()};
+    }
     const response = await saveStateUpdateEntryInContext({ ...args, context });
+    if(context.independentIntent && response.result.result!=="ERROR")response.result.operationReceipt={version:1,clientRequestId:context.independentIntent.clientRequestId,semantics:"FACT",kind:args.input.expectedUpdatedAt?"UPDATE":"CREATE",outcome:response.result.result==="CONFLICT"?"CONFLICT":"ACCEPTED",policyKey:context.independentIntent.policyKey};
     if (context.config.captureTime && response.result.result !== "ERROR" && response.result.result !== "CONFLICT") {
       const values = await (context.transaction ?? prisma).entityValue.findMany({where:{entityRecordId:response.result.recordId,entityFieldId:context.config.captureTime.fieldId},select:{entityFieldId:true,dateValue:true}});Object.assign(response.result,captureTimeRead(context.config,values));
     }
@@ -551,13 +573,15 @@ async function saveStateUpdateEntryInContext({
 }): Promise<{ ok: true; result: StateUpdateResult }> {
   try {
     await authorizeWorkflowWrite(context.transaction, context.config, context.appView.id, input);
-    if(context.config.attendanceRepetitionPolicy !== undefined || context.config.operationalCalendar || input.operationalDay){
+    if(context.config.attendanceRepetitionPolicy !== undefined || context.config.operationalCalendar || input.operationalDay || isOperationalFact(context.config)){
       // Configuration edits take an UPDATE lock; keep this definition stable until the mutation commits.
       const tx=context.transaction??prisma;
       await tx.$queryRaw`SELECT id FROM "AppView" WHERE id=${context.appView.id} AND "contractId"=${contractId} FOR SHARE`;
       const view=await tx.appView.findFirst({where:{id:context.appView.id,contractId,active:true}});
       if(!view)throw new OperationalCalendarError("OPERATIONAL_DAY_REVIEW_REQUIRED","La experiencia no está disponible. La intención se conserva.");
       const fresh=parseAppViewConfig(view);
+      const freshConfig=normalizeStateUpdateCompatibleConfig(fresh);
+      if((isOperationalFact(context.config)||input.independentOperation)&&(!freshConfig||!isOperationalFact(freshConfig)||!operationPoliciesEqual(operationPolicyKey(freshConfig),operationPolicyKey(context.config))))throw new WorkflowWritePolicyError("OPERATION_INTEGRITY_CHANGED","La configuración cambió; tu intención se conserva.");
       verifyOperationalDay(fresh.type==="WORKFLOW"&&fresh.workflowKey==="attendance"?fresh:{},input);
     }
     verifyOperationalDay(context.config,input); assertCaptureCommand(context.config,input); }
@@ -617,6 +641,10 @@ async function saveStateUpdateEntryInContext({
         countIdentityMatches: context.config.historyMode === "update-current" && context.config.uniqueness.mode === "subject-date",
       }))[0] ?? null;
   timing?.mark("existing_target_lookup");
+  if(!existing&&input.independentOperation?.kind==="UPDATE"){
+    const result:StateUpdateResult={result:"ERROR",code:"OPERATION_UPDATE_TARGET_UNAVAILABLE",message:"El registro original de tu edición ya no está disponible. Se conserva tu intención; no se creó otra entrega.",subjectRecordId:input.subjectRecordId};
+    await persistStateUpdateResultIfNeeded({appId,context,idempotencyKey,input,result,timing});return {ok:true,result};
+  }
 
   if (input.targetRecordId && !existing) {
     const result: StateUpdateResult = {result:"ERROR",code:"ATTENDANCE_RECORD_UNAVAILABLE",message:"El registro seleccionado no pertenece a esta persona, fecha o destino; no se creó ni modificó otro.",subjectRecordId:input.subjectRecordId};
@@ -639,6 +667,9 @@ async function saveStateUpdateEntryInContext({
     return { ok: true, result };
   }
 
+  if(existing&&isOperationalFact(context.config)&&input.independentOperation?.kind==="UPDATE"&&existing.record.updatedAt.toISOString()!==input.expectedUpdatedAt){
+    const result=conflictResult({conflictReason:"EXPECTED_UPDATED_AT_MISMATCH",differences:[],existing,input,context});await persistStateUpdateResultIfNeeded({appId,context,idempotencyKey,input,result,timing});return {ok:true,result};
+  }
   if (!existing || (context.config.historyMode === "append" && !input.targetRecordId)) {
     const record = await createStateUpdateRecord({
       appId,
@@ -679,6 +710,12 @@ async function saveStateUpdateEntryInContext({
     requestedStates: requested.states,
   });
   const differences = intentDiff.differences;
+  if (existing && isOperationalFact(context.config) && !input.expectedUpdatedAt && !input.targetRecordId && context.config.historyMode!=="append") {
+    const result=conflictResult({conflictReason:"INDEPENDENT_OPERATION",differences,existing,input,context});
+    await persistStateUpdateResultIfNeeded({appId,context,idempotencyKey,input,result,timing});
+    return {ok:true,result};
+  }
+
 
   if (input.targetRecordId && existing.record.updatedAt.toISOString() !== input.expectedUpdatedAt) {
     const result = conflictResult({conflictReason:"EXPECTED_UPDATED_AT_MISMATCH",differences,existing,input,context});
@@ -1141,6 +1178,14 @@ function parseStateUpdateBody(body: unknown, config: StateUpdateWorkflowConfig, 
     try { schedule = parseScheduleReference(body.schedule); }
     catch (error) { if (error instanceof ScheduleError) return writeError(error.code,error.message); throw error; }
   }
+  let independentOperation:IndependentOperation|undefined;
+  if(body.independentOperation!==undefined){const value=body.independentOperation;
+    if(!isRecord(value)||value.version!==1||!["CREATE","UPDATE"].includes(String(value.kind))||typeof value.policyKey!=="string"||!isOperationalFact(config)||!operationPoliciesEqual(value.policyKey,operationPolicyKey(config)))return writeError("OPERATION_INTEGRITY_CHANGED","La configuración de la operación cambió. Se conserva tu intención para revisión.");
+    if(value.kind==="CREATE"&&(body.expectedUpdatedAt||body.targetRecordId||body.overwrite===true))return writeError("OPERATION_KIND_CHANGED","Una edición no puede convertirse en una nueva entrega.");
+    independentOperation=value as IndependentOperation;
+    if(value.kind==="UPDATE"&&!stringValue(body.expectedUpdatedAt))return writeError("OPERATION_BASE_REQUIRED","La edición conserva su versión original; vuelve a revisar el registro.");
+  }
+  if(isOperationalFact(config)&&body.overwrite===true&&!independentOperation)return writeError("OPERATION_UPDATE_REQUIRES_CAPABILITY","Actualiza Client para resolver esta intención sin sobrescribir otra operación.");
   const subjectRecordId = stringValue(body.subjectRecordId)?.trim();
   if (!subjectRecordId) {
     return writeError("INVALID_STATE_UPDATE_BODY", "subjectRecordId es obligatorio.");
@@ -1159,7 +1204,7 @@ function parseStateUpdateBody(body: unknown, config: StateUpdateWorkflowConfig, 
       (body.targetRecordId !== undefined && (!repeated || typeof body.targetRecordId !== "string" || !body.targetRecordId.trim() || body.targetRecordId !== body.targetRecordId.trim() || body.targetRecordId.length > 200))) {
     return writeError("ATTENDANCE_POLICY_CHANGED", "La política o el comando no son compatibles. Actualiza y revisa la intención sin reenviarla como un registro nuevo.");
   }
-  if (body.eventOccurredAt !== undefined && (!repeated && !config.captureTime && !config.operationalCalendar || typeof body.eventOccurredAt!=="string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(body.eventOccurredAt) || !Number.isFinite(Date.parse(body.eventOccurredAt)) || new Date(body.eventOccurredAt).toISOString()!==body.eventOccurredAt)) return writeError("INVALID_EVENT_TIME", "La fecha y hora de captura no son válidas.");
+  if (body.eventOccurredAt !== undefined && (!repeated && !config.captureTime && !config.operationalCalendar && !isOperationalFact(config) || typeof body.eventOccurredAt!=="string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(body.eventOccurredAt) || !Number.isFinite(Date.parse(body.eventOccurredAt)) || new Date(body.eventOccurredAt).toISOString()!==body.eventOccurredAt)) return writeError("INVALID_EVENT_TIME", "La fecha y hora de captura no son válidas.");
   if (body.targetRecordId && (body.overwrite !== true || !stringValue(body.expectedUpdatedAt))) return writeError("OVERWRITE_EXPECTATION_REQUIRED", "La edición requiere el registro seleccionado y su versión base.");
   if (config.captureTime && body.captureTime && body.eventOccurredAt===undefined && !body.expectedUpdatedAt && !body.targetRecordId) return writeError("CAPTURE_TIME_REQUIRED","La alta nueva requiere el instante original de confirmación; no se inventó uno.");
   try { verifyOperationalDay(config,{...body,dateValue:parsedDate.value??undefined}); } catch(error) { if(error instanceof OperationalCalendarError)return writeError(error.code,error.message);throw error; }
@@ -1191,6 +1236,7 @@ function parseStateUpdateBody(body: unknown, config: StateUpdateWorkflowConfig, 
   return {
     ok: true as const,
     body: {
+      ...(independentOperation?{independentOperation}:{}),
       ...(schedule ? {schedule} : {}),
       ...(config.uniqueness.mode === "subject-date-fields" ? { identity: body.identity as CompositeIdentity } : {}),
       ...(body.operationalDay !== undefined ? {operationalDay:body.operationalDay as OperationalDayCommand}:{}),
@@ -1303,6 +1349,7 @@ export type ExistingStateUpdate = {
   matchingRecordCount?: number;
   subjectRecordId: string;
   record: {
+    auditEvents?:Array<{metadata:Prisma.JsonValue|null}>;
     scheduleApplication?: Prisma.JsonValue | null;
     displayName: string;
     id: string;
@@ -1350,8 +1397,9 @@ export async function findExistingStateUpdates({
     },
   };
 
+  if(isOperationalFact(context.config)&&!recordId)where.NOT={auditEvents:{some:{action:"RECORD_CREATED",metadata:{path:["independentOperation","classification"],equals:"EXCEPTION"}}}};
   if (recordId) where.id = recordId;
-  if (context.composite) where.id = { in: context.composite.recordIds };
+  if (context.composite) where.id = { in: context.composite.recordIds,...(recordId?{equals:recordId}:{}) };
   if (context.config.uniqueness.mode === "subject-date" || context.config.uniqueness.mode === "subject-date-fields") {
     if (!context.config.dateFieldId || !date) {
       return [];
@@ -1367,6 +1415,7 @@ export async function findExistingStateUpdates({
 
   const records = await (context.transaction ?? prisma).entityRecord.findMany({
     include: {
+      ...(isOperationalFact(context.config)?{auditEvents:{where:{action:"RECORD_CREATED" as const},orderBy:{createdAt:"asc" as const},take:1,select:{metadata:true as const}}}:{}),
       outgoingRelations: {
         select: { sourceFieldId: true, targetRecordId: true, targetRecord: { select: { displayName: true, id: true } } },
         where: { sourceFieldId: { in: [context.config.subjectFieldId, ...context.config.extraFieldIds] } },
@@ -1536,7 +1585,7 @@ function conflictResult({
   input,
 }: {
   context: StateUpdateContext;
-  conflictReason?: "CURRENT_VALUE_DIFFERS" | "EXPECTED_UPDATED_AT_MISMATCH";
+  conflictReason?: "CURRENT_VALUE_DIFFERS" | "EXPECTED_UPDATED_AT_MISMATCH" | "INDEPENDENT_OPERATION";
   differences: Array<{
     fieldId: string;
     kind: "extra" | "state";
@@ -1550,17 +1599,20 @@ function conflictResult({
   existing: ExistingStateUpdate;
   input: StateUpdateInput;
 }): StateUpdateResult {
+  const metadata=existing.record.auditEvents?.[0]?.metadata;
+  const captured=metadata&&typeof metadata==="object"&&!Array.isArray(metadata)&&typeof metadata.eventOccurredAt==="string"?metadata.eventOccurredAt:undefined;
   return {
     conflictReason,
     differences: differences.map(difference => difference.kind === "extra" && requireField(context, difference.fieldId).type === "SELECT"
       ? { ...difference, currentValue: existing.record.values.find(value => value.entityFieldId === difference.fieldId)?.textValue ?? null, requestedValue: input.extraValues[difference.fieldId] }
       : difference),
     existing: {
+      ...(captured?{eventOccurredAt:captured}:{}),
       ...captureTimeRead(context.config, existing.record.values),
     ...scheduleRecordMetadata(context, existing.record),
       recordId: existing.record.id,
       updatedAt: existing.record.updatedAt.toISOString(),
-      ...(context.composite || hasConfiguredExtras(context) ? {
+      ...(context.composite || hasConfiguredExtras(context) || isOperationalFact(context.config) ? {
         stateValues: Object.entries(serializeRecordStates(existing.record.values,context)).map(([fieldId,value])=>{
           const option = requireField(context,fieldId).type === "SELECT" && isRecord(value) ? value as Record<string,unknown> : null;
           return {fieldId, optionId: option && typeof option.optionId === "string" ? option.optionId : null, label: option && typeof option.label === "string" ? option.label : null, ...(option ? {} : {value})};
@@ -1715,6 +1767,7 @@ async function createStateUpdateRecord({
         ...(input.operationalDay ? {operationalDay:input.operationalDay} : {}),
         ...(context.config.captureTime ? {captureTime:{version:1,...context.config.captureTime,source:"DEVICE_CONFIRMATION"}}:{}),
         ...(input.writeCommand ? {workflowWriteFingerprint:input.writeCommand.configurationFingerprint} : {}),
+        ...(context.independentIntent||context.independentException?{independentOperation:{version:1,classification:context.independentException?"EXCEPTION":"REGULAR",appViewId:context.appView.id,intentRequestId:input.clientRequestId,date:input.dateValue??null,identity:input.identity??null,...(context.independentException??{})}}:{}),
         apiExternalAppId: appId,
         displayName: record.displayName,
         workflowKey: "state-update",
@@ -2417,6 +2470,7 @@ function serializeField(field: StateUpdateField) {
 function workflowMetadata(context: StateUpdateContext) {
   return {
     workflowKey: "state-update",
+    ...(context.config.operationIntegrity?{operationIntegrity:context.config.operationIntegrity}:{}),
     ...(context.config.attendanceRepetitionPolicy ? {repetitionPolicy:context.config.attendanceRepetitionPolicy} : {}),
     historyMode: context.config.historyMode,
     uniqueness: context.config.uniqueness,
@@ -2551,6 +2605,7 @@ function canonicalStateUpdateRequestHash({
   return stableRecordRequestHash({
     appViewId,
     contractId,
+    ...(body.independentOperation?{independentOperation:body.independentOperation}:{}),
     ...(body.identity ? { identity: { ...body.identity, values: JSON.parse(identityContextKey(body.identity.values)) } } : {}),
     ...(body.writeCommand ? {writeCommand: body.writeCommand} : {}),
     ...(body.schedule ? {schedule: body.schedule} : {}),
@@ -2576,12 +2631,14 @@ async function resolveStateUpdateIdempotencyReplay({
   operation,
   requestHash,
   timing,
+  independentFact=false,
 }: {
   appId: string;
   clientRequestId: string;
   operation: string;
   requestHash: string;
   timing?: StateUpdateWorkflowTiming;
+  independentFact?:boolean;
 }) {
   timing?.mark("idempotency_replay_read_start");
   const firstRead = await readStateUpdateIdempotency({
@@ -2630,6 +2687,8 @@ async function resolveStateUpdateIdempotencyReplay({
       ),
     };
   }
+
+  const review=unverifiedIndependentReplay(independentFact,clientRequestId,existing.responseBody);if(review)return {ok:false as const,response:review};
 
   return {
     ok: true as const,
@@ -2780,7 +2839,9 @@ function stateUpdateIdempotencyResultData({
 }
 
 function stateUpdateResponseData(context: StateUpdateContext, result: StateUpdateResult) {
+  if(context.independentIntent && result.result!=="ERROR") result.operationReceipt={version:1,clientRequestId:context.independentIntent.clientRequestId,semantics:"FACT",kind:context.independentIntent.original.expectedUpdatedAt?"UPDATE":"CREATE",outcome:result.result==="CONFLICT"?"CONFLICT":"ACCEPTED",policyKey:context.independentIntent.policyKey};
   return {
+    ...(context.independentIntent?{independentIntent:context.independentIntent}:{}),
     appView: context.appView,
     ...(context.composite?.identity ? { identity: context.composite.identity } : {}),
     result,
@@ -2797,6 +2858,14 @@ function stateUpdateResultRecordId(result: StateUpdateResult) {
   }
 
   return null;
+}
+
+/** Historical state convergence never becomes proof of an independent fact. Keep the old receipt immutable. */
+function unverifiedIndependentReplay(fact:boolean,key:string,value:Prisma.JsonValue|null){
+ if(!fact||!isJsonObject(value)||!isJsonObject(value.result)||value.result.result!=="UNCHANGED")return null;
+ const proof=value.result.operationReceipt;
+ if(isJsonObject(proof)&&proof.version===1&&proof.semantics==="FACT"&&proof.clientRequestId===key)return null;
+ return conflict("El recibo histórico no demuestra la ejecución de tu intención independiente. Se conserva para revisión; no se creó otra operación.","OPERATION_PROVENANCE_REVIEW_REQUIRED");
 }
 
 function isStateUpdateReplayData(value: Prisma.JsonValue | null) {
@@ -3056,4 +3125,87 @@ function compositeComparisonSql(context: StateUpdateContext, search?: string, se
   if(!usesWorkflowSearchComparison(metadata,searchFieldId))return null;
   const ids=context.composite?.recordIds??[];
   return Prisma.sql`FROM "EntityRecord" record WHERE record."entityTypeId"=${context.targetEntityType.id} AND ${ids.length?Prisma.sql`record."id" IN (${Prisma.join(ids)})`:Prisma.sql`FALSE`} AND EXISTS(SELECT 1 FROM "EntityRelation" subject_relation JOIN "EntityRecord" subject_record ON subject_record."id"=subject_relation."targetRecordId" WHERE subject_relation."sourceRecordId"=record."id" AND subject_relation."sourceFieldId"=${context.config.subjectFieldId} AND subject_record."entityTypeId"=${context.sourceEntityType.id} AND ${workflowSearchPredicate(metadata,search,searchFieldId)})`;
+}
+
+/** Same intention key, separate command namespace: a decision is not another delivery request. */
+export function independentResolutionOperation(contractId:string,appViewId:string){return `workflow:state-update-resolution:${contractId}:${appViewId}`;}
+export async function listIndependentOperations(args:{appId:string;appViewId:string;contractId:string;userId:string;cursor?:string}){
+  const loaded=await getStateUpdateWorkflowContext(args);if(!loaded.ok)return loaded;
+  const rows=await prisma.apiIdempotencyKey.findMany({where:{externalAppId:args.appId,contractId:args.contractId,entityTypeId:loaded.context.targetEntityType.id,
+    operation:stateUpdateIdempotencyOperation(args),completedAt:{not:null},responseBody:{path:["independentIntent","operatorUserId"],equals:args.userId}},
+    orderBy:{id:"asc"},take:101,...(args.cursor?{cursor:{id:args.cursor},skip:1}:{})});
+  const selected=rows.slice(0,100),decisions=await prisma.apiIdempotencyKey.findMany({where:{externalAppId:args.appId,contractId:args.contractId,
+    entityTypeId:loaded.context.targetEntityType.id,operation:independentResolutionOperation(args.contractId,args.appViewId),clientRequestId:{in:selected.map(row=>row.clientRequestId)},completedAt:{not:null}}});
+  const rejections=await prisma.apiIdempotencyKey.findMany({where:{externalAppId:args.appId,contractId:args.contractId,entityTypeId:loaded.context.targetEntityType.id,operation:{startsWith:`workflow:state-update-resolution-rejection:${args.contractId}:${args.appViewId}:`},clientRequestId:{in:selected.map(row=>row.clientRequestId)},completedAt:{not:null}}});
+  const byKey=new Map(decisions.map(row=>[row.clientRequestId,row.responseBody]));
+  return {ok:true as const,data:{version:1,items:selected.flatMap(row=>{
+    const body=row.responseBody as unknown as {independentIntent?:StateUpdateContext["independentIntent"];result?:StateUpdateResult};
+    if(body.independentIntent?.version!==1||body.independentIntent.operatorUserId!==args.userId||body.independentIntent.clientRequestId!==row.clientRequestId)return [];
+    return [{clientRequestId:row.clientRequestId,intent:body.independentIntent,result:body.result,resolution:byKey.get(row.clientRequestId)??null,rejectedResolutions:rejections.filter(attempt=>attempt.clientRequestId===row.clientRequestId).map(attempt=>attempt.responseBody)}];
+  }),nextCursor:rows.length>100?selected.at(-1)!.id:null}};
+}
+
+export async function resolveIndependentOperation(args:{appId:string;appViewId:string;contractId:string;userId:string;body:unknown}){
+  const loaded=await getStateUpdateWorkflowContext(args);if(!loaded.ok)return loaded;
+  const raw=args.body;
+  if(!isRecord(raw)||raw.version!==1||typeof raw.clientRequestId!=="string"||!raw.clientRequestId.trim()||!["CONFIRM_ADDITIONAL","DISCARD"].includes(String(raw.action))||typeof raw.expectedRecordId!=="string"||typeof raw.expectedUpdatedAt!=="string"||typeof raw.policyKey!=="string")return writeError("INVALID_OPERATION_RESOLUTION","Revisa la resolución de tu operación.");
+  const key=raw.clientRequestId,action=raw.action as "CONFIRM_ADDITIONAL"|"DISCARD",operation=independentResolutionOperation(args.contractId,args.appViewId);
+  const requestHash=stableRecordRequestHash({userId:args.userId,contractId:args.contractId,appViewId:args.appViewId,clientRequestId:key,action,expectedRecordId:raw.expectedRecordId,expectedUpdatedAt:raw.expectedUpdatedAt,policyKey:raw.policyKey});
+  try { return await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${args.appId+":"+operation+":"+key},0))::text`;
+    const where={externalAppId_operation_clientRequestId:{externalAppId:args.appId,operation,clientRequestId:key}};
+    const prior=await tx.apiIdempotencyKey.findUnique({where});
+    if(prior){
+      const proof=prior.responseBody as Record<string,Prisma.JsonValue>|null;
+      if(proof&&proof.resolverUserId!==args.userId)return {ok:false as const,response:forbidden("No puedes resolver esta intención.","OPERATION_INTENTION_NOT_OWNED")};
+      if(!prior.completedAt||!proof||proof.intentRequestId!==key||prior.contractId!==args.contractId||prior.entityTypeId!==loaded.context.targetEntityType.id)return {ok:false as const,response:conflict("No se pudo acreditar la resolución anterior. La intención se conserva.","OPERATION_RESOLUTION_UNVERIFIED")};
+      if(prior.requestHash!==requestHash){
+        const original=await tx.apiIdempotencyKey.findUnique({where:{externalAppId_operation_clientRequestId:{externalAppId:args.appId,operation:stateUpdateIdempotencyOperation(args),clientRequestId:key}}});
+        const received=original?.responseBody as unknown as {independentIntent?:{operatorUserId:string};result?:StateUpdateResult}|null;
+        const independentConflict=received?.independentIntent?.operatorUserId===args.userId&&received.result?.result==="CONFLICT"?received.result:undefined;
+        await tx.apiIdempotencyKey.createMany({skipDuplicates:true,data:[{externalAppId:args.appId,operation:`workflow:state-update-resolution-rejection:${args.contractId}:${args.appViewId}:${requestHash}`,clientRequestId:key,requestHash,contractId:args.contractId,entityTypeId:loaded.context.targetEntityType.id,completedAt:new Date(),responseBody:{version:1,intentRequestId:key,operatorUserId:args.userId,receivedAt:new Date().toISOString(),action,expectedRecordId:raw.expectedRecordId,expectedUpdatedAt:raw.expectedUpdatedAt,policyKey:raw.policyKey,outcome:"REJECTED",acceptedAction:proof.action,code:"OPERATION_RESOLUTION_ALREADY_RECORDED"} as Prisma.InputJsonValue}]});
+        return {ok:false as const,response:conflict("Esta intención ya fue resuelta en otra sesión. Tu decisión distinta se conserva y no se aplicó.","OPERATION_RESOLUTION_ALREADY_RECORDED",{resolution:proof,...(independentConflict?{independentConflict}: {})})};
+      }
+      return {ok:true as const,data:proof};}
+    const original=await tx.apiIdempotencyKey.findUnique({where:{externalAppId_operation_clientRequestId:{externalAppId:args.appId,operation:stateUpdateIdempotencyOperation(args),clientRequestId:key}}});
+    const stored=original?.responseBody as unknown as {independentIntent?:NonNullable<StateUpdateContext["independentIntent"]>;result?:StateUpdateResult}|null;
+    const intent=stored?.independentIntent,conflicted=stored?.result;
+    if(!original||original.contractId!==args.contractId||original.entityTypeId!==loaded.context.targetEntityType.id||!original.completedAt||intent?.version!==1||intent.operatorUserId!==args.userId||intent.clientRequestId!==key)return {ok:false as const,response:forbidden("No puedes resolver esta intención.","OPERATION_INTENTION_NOT_OWNED")};
+    if(conflicted?.result!=="CONFLICT"||conflicted.conflictReason!=="INDEPENDENT_OPERATION"||intent.original.expectedUpdatedAt||intent.original.targetRecordId||intent.original.overwrite)return {ok:false as const,response:conflict("Esta intención no acredita un conflicto de una operación independiente.","OPERATION_CONFLICT_REQUIRED")};
+    if(raw.expectedRecordId!==conflicted.existing.recordId||raw.policyKey!==intent.policyKey)return {ok:false as const,response:conflict("La resolución no corresponde al conflicto seleccionado.","OPERATION_CONFLICT_IDENTITY_CHANGED")};
+    await tx.$queryRaw`SELECT id FROM "AppView" WHERE id=${args.appViewId} AND "contractId"=${args.contractId} FOR SHARE`;
+    const fresh=await tx.appView.findFirst({where:{id:args.appViewId,contractId:args.contractId,active:true}});
+    const config=fresh?normalizeStateUpdateCompatibleConfig(parseAppViewConfig(fresh)):null;
+    if(!config)return writeError("OPERATION_VIEW_UNAVAILABLE","La experiencia no está disponible. Tu intención se conserva.");
+    const decidedAt=new Date().toISOString();
+    let result:StateUpdateResult|{result:"DISCARDED";subjectRecordId:string}={result:"DISCARDED",subjectRecordId:String(intent.original.subjectRecordId)};
+    if(action==="CONFIRM_ADDITIONAL"){
+      if(!isOperationalFact(config)||config.operationIntegrity?.allowAdditionalResolution!==true||!operationPoliciesEqual(operationPolicyKey(config),intent.policyKey))return {ok:false as const,response:conflict("La configuración no permite confirmar esta excepción. Se conserva tu intención.","OPERATION_EXCEPTION_NOT_ALLOWED")};
+      const parsed=parseStateUpdateBody({...intent.original,date:intent.original.dateValue},config,loaded.context.schedulePolicy);if(!parsed.ok)return parsed;
+      const input=parsed.body,context={...loaded.context,config,transaction:tx};
+      if(input.identity){const prepared=await prepareCompositeRead(context,input.identity,input.dateValue);if(!prepared.ok)return prepared;const slot=await claimReport(tx,context.composite!.definition,input.subjectRecordId,input.dateValue!,input.identity);if(slot.recordId!==raw.expectedRecordId)return {ok:false as const,response:conflict("Cambió el registro original. Revisa el conflicto.","OPERATION_BASE_CHANGED")};}
+      const outcome=await withStateUpdateWriteIdentity(context,input,args.contractId,async scoped=>{
+        const existing=await tx.entityRecord.findFirst({where:{id:raw.expectedRecordId as string,entityTypeId:context.targetEntityType.id},select:{id:true,updatedAt:true,outgoingRelations:{select:{sourceFieldId:true,targetRecordId:true}}}});
+        if(!existing||existing.updatedAt.toISOString()!==raw.expectedUpdatedAt||!existing.outgoingRelations.some(r=>r.sourceFieldId===config.subjectFieldId&&r.targetRecordId===input.subjectRecordId)){
+          const current=existing?await findExistingStateUpdates({context:scoped,date:input.date,subjectRecordIds:[input.subjectRecordId],recordId:existing.id}):[];
+          const review=current[0]?conflictResult({context:scoped,conflictReason:"INDEPENDENT_OPERATION",differences:[],existing:current[0],input}):null;
+          if(review)review.operationReceipt={version:1,clientRequestId:key,semantics:"FACT",kind:"CREATE",outcome:"CONFLICT",policyKey:intent.policyKey};
+          return {ok:false as const,response:conflict("El registro original cambió. Revisa sus datos antes de decidir de nuevo; tu captura se conserva.","OPERATION_BASE_CHANGED",review?{independentConflict:review}:undefined)};
+        }
+        await authorizeWorkflowWrite(tx,config,args.appViewId,input);verifyOperationalDay(config,input);assertCaptureCommand(config,input);
+        const subject=await tx.entityRecord.findFirst({where:{id:input.subjectRecordId,entityTypeId:context.sourceEntityType.id},select:{id:true,displayName:true}});if(!subject)return writeError("OPERATION_SUBJECT_UNAVAILABLE","La persona o entidad ya no está disponible.");
+        const requested=await resolveRequestedStates({context:scoped,input});if(!requested.ok)return writeError(requested.result.code,requested.result.message);
+        const record=await createStateUpdateRecord({appId:args.appId,context:{...scoped,independentException:{intentRequestId:key,existingRecordId:existing.id,resolvedBy:args.userId,resolvedAt:decidedAt}},contractId:args.contractId,idempotencyKey:null,input,requestedStates:requested.states,subject,userId:intent.operatorUserId});
+        const result:StateUpdateResult={result:"CREATED",recordId:record.id,updatedAt:record.updatedAt.toISOString(),subjectRecordId:input.subjectRecordId,operationReceipt:{version:1,clientRequestId:key,semantics:"FACT",kind:"CREATE",outcome:"ACCEPTED",policyKey:intent.policyKey}};
+        if(config.captureTime){const values=await tx.entityValue.findMany({where:{entityRecordId:record.id,entityFieldId:config.captureTime.fieldId},select:{entityFieldId:true,dateValue:true}});Object.assign(result,captureTimeRead(config,values));}
+        if(input.writeCommand)result.writeCommand=input.writeCommand;
+        return {ok:true as const,result};
+      });
+      if(!outcome.ok)return outcome;result=outcome.result;
+    }
+    const data={version:1,appView:loaded.context.appView,intentRequestId:key,action,resolverUserId:args.userId,resolvedAt:decidedAt,originalRecordId:raw.expectedRecordId,result};
+    await tx.apiIdempotencyKey.create({data:{externalAppId:args.appId,operation,clientRequestId:key,requestHash,contractId:args.contractId,entityTypeId:loaded.context.targetEntityType.id,entityRecordId:"recordId"in result?result.recordId:undefined,completedAt:new Date(),responseBody:data as Prisma.InputJsonValue}});
+    return {ok:true as const,data};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted});
+  } catch (error) { return mapStateUpdateException(error); }
 }

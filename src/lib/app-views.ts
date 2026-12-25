@@ -1,3 +1,4 @@
+import { parseOperationIntegrity, type OperationIntegrity } from "./operation-integrity";
 import { parseTransitionNotice, type TransitionNotice } from "./transition-notice";
 import { resolvePanelOperationalFilters } from "./panel-operational-calendar";
 import { parseOperationalCalendar, type OperationalCalendar } from "./operational-calendar";
@@ -374,6 +375,7 @@ const defaultReportTimeFilter = {
 } as const satisfies ReportTimeFilterConfig;
 
 export type AttendanceWorkflowConfig = {
+  operationIntegrity?: OperationIntegrity;
   transitionNotice?: TransitionNotice;
   captureTime?: CaptureTimeConfig;
   operationalCalendar?: OperationalCalendar;
@@ -394,6 +396,7 @@ export type AttendanceWorkflowConfig = {
     };
 
 export type StateUpdateWorkflowConfig = {
+  operationIntegrity?: OperationIntegrity;
   /** Internal automatic capture binding supplied by the Attendance adapter. */
   captureTime?: CaptureTimeConfig;
   operationalCalendar?: OperationalCalendar;
@@ -466,6 +469,8 @@ export function getAppViewInput(formData: FormData) {
       contextFieldIds: formData.getAll("contextFieldIds"),
       workflowWritePolicySpecified: formData.has("workflowWritePolicy"),
       workflowWritePolicyDisarm: formData.get("workflowWritePolicyDisarm") === "DESARMAR",
+      operationIntegritySpecified: formData.has("operationIntegrity"),
+      operationIntegrity: formData.get("operationIntegrity") ? parseOperationIntegrity(JSON.parse(String(formData.get("operationIntegrity")))) : undefined,
       workflowWritePolicy: formData.get("workflowWritePolicy") ? parseWorkflowWritePolicy(JSON.parse(String(formData.get("workflowWritePolicy")))) : undefined,
       subjectPresentation: formData.has("subjectPresentation") && formData.get("subjectPresentation") ? JSON.parse(String(formData.get("subjectPresentation"))) : undefined,
       subjectPresentationSpecified: formData.has("subjectPresentation"),
@@ -656,6 +661,7 @@ export async function updateAppView(
       ...(!input.rawConfig.purposeSpecified && input.common.type === "PANEL" ? { purpose: (authorized.appView.config as { purpose?: ConsultationPurpose })?.purpose } : {}),
       ...(!input.rawConfig.transitionNoticeSpecified ? { transitionNotice:(authorized.appView.config as {transitionNotice?:TransitionNotice})?.transitionNotice } : {}),
       ...(input.common.type === "WORKFLOW" ? {
+      ...(!input.rawConfig.operationIntegritySpecified ? {operationIntegrity:(authorized.appView.config as {operationIntegrity?:OperationIntegrity})?.operationIntegrity}:{}),
       ...(!input.rawConfig.operationalCalendarSpecified ? { operationalCalendar:(authorized.appView.config as {operationalCalendar?:OperationalCalendar})?.operationalCalendar } : {}),
       ...(!input.rawConfig.captureTimeSpecified ? {captureTime:(authorized.appView.config as {captureTime?:CaptureTimeConfig})?.captureTime}:{}),
       ...(!input.rawConfig.workflowWritePolicySpecified ? {workflowWritePolicy:(authorized.appView.config as {workflowWritePolicy?:WorkflowWritePolicy})?.workflowWritePolicy}:{}),
@@ -1137,6 +1143,7 @@ async function validateAppViewConfig({
       return {
         type,
         workflowKey: config.workflowKey,
+        ...(config.operationIntegrity ? {operationIntegrity:config.operationIntegrity} : {}),
         ...(config.workflowWritePolicy ? { workflowWritePolicy: config.workflowWritePolicy } : {}),
         ...(config.codeSearch ? { codeSearch: config.codeSearch } : {}),
       ...(config.subjectPresentation ? {subjectPresentation:config.subjectPresentation}:{}),
@@ -1173,6 +1180,7 @@ async function validateAppViewConfig({
     return {
       type,
       workflowKey: config.workflowKey,
+        ...(config.operationIntegrity ? {operationIntegrity:config.operationIntegrity} : {}),
       ...(config.workflowWritePolicy ? { workflowWritePolicy: config.workflowWritePolicy } : {}),
       ...(config.codeSearch ? { codeSearch: config.codeSearch } : {}),
       ...(config.subjectPresentation ? {subjectPresentation:config.subjectPresentation}:{}),
@@ -1451,6 +1459,7 @@ const reportConfigInputSchema = z.union([
 ]);
 
 const workflowBaseConfigInputSchema = z.object({
+  operationIntegrity: z.unknown().transform((value,ctx)=>{try{return parseOperationIntegrity(value);}catch{ctx.addIssue({code:"custom",message:"Revisa la semántica y resolución de operaciones."});return z.NEVER;}}).optional(),
   workflowWritePolicy: z.custom<WorkflowWritePolicy>(value => { try { return !!parseWorkflowWritePolicy(value); } catch { return false; } }).optional(),
   subjectPresentation: z.custom<SubjectPresentationConfig>(value=>{try{return !!parseSubjectPresentation(value);}catch{return false;}}).optional(),
   codeSearch: z.object({ fieldId: z.string().trim().min(1) }).strict().optional(),

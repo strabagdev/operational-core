@@ -1,3 +1,4 @@
+import {isOperationalFact} from "./operation-integrity";
 import { attendanceCreationCommands } from "./attendance-creation-command";
 import { operationalDayContract } from "./operational-day-server";
 import { captureTimeContract, captureTimeRead } from "./capture-time";
@@ -178,13 +179,13 @@ export async function getAttendanceWorkflowDay({
         config: context.context.config,
         contextFields: context.context.contextFields,
         date: parsedDate.date,
-        includeAll: allowsAttendanceRepetition(context.context.config.repetitionPolicy),
+        includeAll: allowsAttendanceRepetition(context.context.config.repetitionPolicy) || isOperationalFact(context.context.config),
         personRecordIds: people.map((person) => person.id),
         statusOptionsByValue: context.context.statusOptionsByValue,
         targetEntityTypeId: context.context.targetEntityType.id,
       });
   const attendanceByPersonId = new Map(
-    attendances.map((attendance) => [attendance.personRecordId, attendance]),
+    attendances.filter(attendance => !attendance.exception).map((attendance) => [attendance.personRecordId, attendance]),
   );
 
   const writeMetadata = await workflowWriteMetadata(context.context.targetEntityType.id, context.context.appView.id);
@@ -214,6 +215,7 @@ export async function getAttendanceWorkflowDay({
       searchComparison,
       ...(codeSearch.metadata ? { codeSearchField: codeSearch.metadata } : {}),
       ...(codeSearch.fieldId ? { searchFieldId: codeSearch.fieldId } : {}),
+      ...(context.context.config.operationIntegrity?{operationIntegrity:context.context.config.operationIntegrity}:{}),
       repetitionPolicy: attendanceRepetitionPolicy(context.context.config.repetitionPolicy),
       contextFields: serializeAttendanceContextFields(context.context.contextFields),
       ...(context.context.config.observationFieldId ? {observationProjection: {version: 1 as const, fieldId: context.context.config.observationFieldId}} : {}),
@@ -241,7 +243,7 @@ export async function getAttendanceWorkflowDay({
             : null,
         };
       }),
-      ...(allowsAttendanceRepetition(context.context.config.repetitionPolicy) && personRecordId ? {dailyRecords:attendances.map(a=>({person:people.find(p=>p.id===a.personRecordId)!,attendance:{...creation(a.record.id,a.personRecordId),...captureTimeRead(context.context.config,a.record.values),...(a.eventOccurredAt?{eventOccurredAt:a.eventOccurredAt}:{}),recordId:a.record.id,updatedAt:a.record.updatedAt.toISOString(),statusOptionId:a.statusOption?.id??null,statusLabel:a.statusOption?.label??null,observation:a.observation,contextValues:a.contextValues}}))} : {}),
+      ...((allowsAttendanceRepetition(context.context.config.repetitionPolicy) || isOperationalFact(context.context.config)) && personRecordId ? {dailyRecords:attendances.map(a=>({person:people.find(p=>p.id===a.personRecordId)!,attendance:{...creation(a.record.id,a.personRecordId),...captureTimeRead(context.context.config,a.record.values),...(a.eventOccurredAt?{eventOccurredAt:a.eventOccurredAt}:{}),recordId:a.record.id,updatedAt:a.record.updatedAt.toISOString(),statusOptionId:a.statusOption?.id??null,statusLabel:a.statusOption?.label??null,observation:a.observation,contextValues:a.contextValues}}))} : {}),
       latest: latest.map(row=>({...row,...creation(row.attendanceRecordId,row.person?.id)})),
       sourceEntityType: {
         id: context.context.sourceEntityType.id,
@@ -255,6 +257,8 @@ export async function getAttendanceWorkflowDay({
       statusFieldId: context.context.config.statusFieldId,
       summary: {
         totalRegistered,
+        ...(isOperationalFact(context.context.config) && !search?.trim() && !personRecordId
+          ? {independentFacts:await independentAttendanceCounts(context.context,parsedDate.date)} : {}),
       },
       targetEntityType: {
         id: context.context.targetEntityType.id,
@@ -532,6 +536,7 @@ function attendanceContextValuesFromRecord(
 }
 
 type ExistingAttendance = {
+  exception?: boolean;
   eventOccurredAt?: string;
   dailyRecordCount?: number;
   contextValues: Record<string, { label: string; optionId: string } | { id: string; displayName?: string } | null>;
@@ -573,7 +578,7 @@ async function findExistingAttendances({
 
   const records = await prisma.entityRecord.findMany({
     include: {
-      ...(allowsAttendanceRepetition(config.repetitionPolicy)?{auditEvents:{where:{action:"RECORD_CREATED" as const},select:{metadata:true as const},orderBy:{createdAt:"asc" as const},take:1}}:{}),
+      ...((allowsAttendanceRepetition(config.repetitionPolicy)||isOperationalFact(config))?{auditEvents:{where:{action:"RECORD_CREATED" as const},select:{metadata:true as const},orderBy:{createdAt:"asc" as const},take:1}}:{}),
       outgoingRelations: {
         select: {
           sourceFieldId: true,
@@ -635,7 +640,8 @@ async function findExistingAttendances({
     const statusValue = record.values.find((value) => value.entityFieldId === config.statusFieldId)?.textValue;
 
     const attendance: ExistingAttendance = {
-      ...(allowsAttendanceRepetition(config.repetitionPolicy)?{eventOccurredAt:config.captureTime ? record.values.find(v=>v.entityFieldId===config.captureTime!.fieldId)?.dateValue?.toISOString() : attendanceEventTime(record)}:{}),
+      exception: isIndependentException(record),
+      ...((allowsAttendanceRepetition(config.repetitionPolicy)||isOperationalFact(config))?{eventOccurredAt:config.captureTime ? record.values.find(v=>v.entityFieldId===config.captureTime!.fieldId)?.dateValue?.toISOString() : attendanceEventTime(record)}:{}),
       observation: config.observationFieldId
         ? record.values.find((value) => value.entityFieldId === config.observationFieldId)?.textValue ?? null
         : null,
@@ -646,7 +652,7 @@ async function findExistingAttendances({
       statusOption: statusValue ? statusOptionsByValue.get(statusValue) ?? null : null,
     };
     all.push(attendance);
-    if (!firstByPerson.has(personRecordId)) firstByPerson.set(personRecordId, attendance);
+    if (!attendance.exception && !firstByPerson.has(personRecordId)) firstByPerson.set(personRecordId, attendance);
   }
 
   return includeAll ? all : Array.from(firstByPerson.values());
@@ -806,7 +812,7 @@ async function getLatestAttendanceRecords({
   const orderedIds = config.captureTime ? await prisma.$queryRaw<Array<{id:string}>>(Prisma.sql`SELECT r.id FROM "EntityRecord" r LEFT JOIN "EntityValue" capture ON capture."entityRecordId"=r.id AND capture."entityFieldId"=${config.captureTime.fieldId} WHERE r."entityTypeId"=${targetEntityTypeId} AND EXISTS(SELECT 1 FROM "EntityValue" d WHERE d."entityRecordId"=r.id AND d."entityFieldId"=${config.dateFieldId} AND d."dateValue"=${date.toISOString().slice(0,10)}::date) ORDER BY capture."dateValue" DESC NULLS LAST,r.id ASC LIMIT ${limit} OFFSET ${offset??0}`) : undefined;
   const records = await prisma.entityRecord.findMany({
     include: {
-      ...(allowsAttendanceRepetition(config.repetitionPolicy)?{auditEvents:{where:{action:"RECORD_CREATED" as const},select:{metadata:true as const},orderBy:{createdAt:"asc" as const},take:1}}:{}),
+      ...((allowsAttendanceRepetition(config.repetitionPolicy)||isOperationalFact(config))?{auditEvents:{where:{action:"RECORD_CREATED" as const},select:{metadata:true as const},orderBy:{createdAt:"asc" as const},take:1}}:{}),
       outgoingRelations: {
         select: {
           sourceFieldId: true,
@@ -864,7 +870,7 @@ async function getLatestAttendanceRecords({
     return {
       attendanceRecordId: record.id,
       ...captureTimeRead(config,record.values),
-      ...(allowsAttendanceRepetition(config.repetitionPolicy)?{eventOccurredAt:config.captureTime ? record.values.find(v=>v.entityFieldId===config.captureTime!.fieldId)?.dateValue?.toISOString() : attendanceEventTime(record)}:{}),
+      ...((allowsAttendanceRepetition(config.repetitionPolicy)||isOperationalFact(config))?{eventOccurredAt:config.captureTime ? record.values.find(v=>v.entityFieldId===config.captureTime!.fieldId)?.dateValue?.toISOString() : attendanceEventTime(record)}:{}),
       ...(config.observationFieldId ? {observation: record.values.find(value => value.entityFieldId === config.observationFieldId)?.textValue ?? null} : {}),
       person: person
         ? {
@@ -1488,4 +1494,24 @@ function attendanceEventTime(record:{createdAt?:Date;auditEvents?:{metadata:Pris
  const metadata=record.auditEvents?.[0]?.metadata;
  const captured=metadata&&typeof metadata==="object"&&!Array.isArray(metadata)?metadata.eventOccurredAt:undefined;
  return typeof captured==="string"&&Number.isFinite(Date.parse(captured))?captured:record.createdAt?.toISOString();
+}
+
+function isIndependentException(record: {auditEvents?: {metadata: Prisma.JsonValue | null}[]}) {
+ const metadata=record.auditEvents?.[0]?.metadata;
+ if(!metadata||typeof metadata!=="object"||Array.isArray(metadata))return false;
+ const operation=metadata.independentOperation;
+ return Boolean(operation&&typeof operation==="object"&&!Array.isArray(operation)&&operation.classification==="EXCEPTION");
+}
+
+/** Counts accepted business records only. A pending/discarded intention is never a delivery. */
+async function independentAttendanceCounts(context:AttendanceContext,date:Date){
+ const c=context.config;
+ const [counts]=await prisma.$queryRaw<Array<{uniquePeople:number;regular:number;exceptions:number;total:number}>>(Prisma.sql`
+ SELECT count(DISTINCT subject."targetRecordId")::int AS "uniquePeople",
+ count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "AuditEvent" a WHERE a."entityRecordId"=r.id AND a.action='RECORD_CREATED' AND a.metadata #>> '{independentOperation,classification}'='EXCEPTION'))::int AS regular,
+ count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "AuditEvent" a WHERE a."entityRecordId"=r.id AND a.action='RECORD_CREATED' AND a.metadata #>> '{independentOperation,classification}'='EXCEPTION'))::int AS exceptions,
+ count(*)::int AS total
+ FROM "EntityRecord" r JOIN "EntityRelation" subject ON subject."sourceRecordId"=r.id AND subject."sourceFieldId"=${c.personFieldId}
+ WHERE r."entityTypeId"=${context.targetEntityType.id} AND EXISTS(SELECT 1 FROM "EntityValue" d WHERE d."entityRecordId"=r.id AND d."entityFieldId"=${c.dateFieldId} AND d."dateValue"=${date})`);
+ return {version:1 as const,...counts};
 }

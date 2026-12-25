@@ -1,3 +1,7 @@
+## S07 — desarrollo en validación
+
+La semántica configurable de hechos, procedencia propia, decisiones durables y límites de rollback se documentan en [S07](S07_INDEPENDENT_OPERATIONS.md). No constituye GO mientras la matriz siga pendiente.
+
 # Version compatibility and safe rollback
 
 ## Mandatory scope

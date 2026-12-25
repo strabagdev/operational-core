@@ -117,3 +117,16 @@ it("forwards the optional reader field through the authenticated route", async (
     expect(response.status).toBe(200);
     expect(getAttendanceWorkflowDayMock).toHaveBeenCalledWith(expect.objectContaining({ search: "fictional", searchFieldId: "stable-source-id" }));
   });
+it("S07 requires a declared read capability for FACT while preserving the POST result",async()=>{
+ requireApiContractAccessMock.mockResolvedValue(apiAccess() as never);
+ const data={operationIntegrity:{version:1,semantics:"FACT"},appView:{id:"view_1"},result:{result:"CREATED",recordId:"own-record",subjectRecordId:"own-subject"}};
+ getAttendanceWorkflowDayMock.mockResolvedValue({ok:true,data} as never);
+ saveAttendanceWorkflowDayMock.mockResolvedValue({ok:true,data} as never);
+ const context={params:Promise.resolve({contractId:"contract_1",appViewId:"view_1"})};
+ expect((await GET(new Request("http://localhost/workflow?date=2026-08-22"),context)).status).toBe(426);
+ const accept="application/json;opco-panel=1;features=operational-day-v1.capture-time-v1;independent=1";
+ expect(accept.length).toBeLessThanOrEqual(128);
+ expect((await GET(new Request("http://localhost/workflow?date=2026-08-22",{headers:{Accept:accept}}),context)).status).toBe(200);
+ const response=await POST(new Request("http://localhost/workflow",{method:"POST",body:JSON.stringify({entries:[]})}),context);
+ expect(response.status).toBe(200);expect((await response.json()).data.result.recordId).toBe("own-record");
+});

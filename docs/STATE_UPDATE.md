@@ -1,3 +1,11 @@
+## S07.1 — integración con Local-first V2.1
+
+Las garantías S07 STATE/FACT se integran sobre Client e7804aa conservando el scheduler y admisión publicados. Sin cambios de esquema ni activación productiva. [Validación por capas y pendientes S07.2](S071_INTEGRATION_20261222.md).
+
+## S07 — desarrollo en validación
+
+La semántica configurable de hechos, procedencia propia, decisiones durables y límites de rollback se documentan en [S07](S07_INDEPENDENT_OPERATIONS.md). No constituye GO mientras la matriz siga pendiente.
+
 # State Update
 
 `state-update` is the official workflow primitive for updating operational state in a configurable target `EntityType`. It supports a source subject record, one or more state fields, optional extra fields, optional date semantics, uniqueness rules, append history, current-record updates, conflicts, audit, and offline-safe idempotency.

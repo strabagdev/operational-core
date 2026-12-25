@@ -9,5 +9,5 @@ export async function GET(request:Request,{params}:{params:Promise<{contractId:s
   return success({version:1,scope:{contractId:access.context.contract.id,applicationId:access.context.app.id,
     organizationId:access.context.contract.organization.id,userId:access.context.user.id},
     records:{create:"original-receipt-v1",legacyReplay:"identity-v1",patch:"original-receipt-v1",reconciliation:"revision-bound-v1"},
-    stateUpdate:{atomicReceipt:true}}, {headers:{"Cache-Control":"no-store"}});
+    stateUpdate:{atomicReceipt:true,independentOperations:{version:1,ownReceipts:true,durableConflicts:true,resolutions:true}}}, {headers:{"Cache-Control":"no-store"}});
 }

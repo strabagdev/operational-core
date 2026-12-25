@@ -1,5 +1,6 @@
 "use client";
 
+import {OperationIntegrityEditor} from "./operation-integrity-editor";
 import {OperationalCalendarEditor} from "./operational-calendar-editor";
 import {SubjectPresentationEditor} from "./subject-presentation-editor";
 
@@ -886,6 +887,11 @@ export function AppViewForm({
         />
       )}
 
+      {type === "WORKFLOW" ? <OperationIntegrityEditor initial={(() => {
+        const restored=valueFromState(state,"operationIntegrity");
+        if (restored) { try { return JSON.parse(restored); } catch { return undefined; } }
+        return initialValues?.config.type === "WORKFLOW" ? initialValues.config.operationIntegrity : undefined;
+      })()} /> : null}
       {type === "PANEL" || type === "WORKFLOW" && workflowKey === "attendance" ? <TransitionNoticeEditor
         value={valueFromState(state,"transitionNotice", initialValues?.config && "transitionNotice" in initialValues.config && initialValues.config.transitionNotice ? JSON.stringify(initialValues.config.transitionNotice) : "")}
         errors={state.fieldErrors?.transitionNotice}/>:null}

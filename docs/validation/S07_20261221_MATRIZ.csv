@@ -1,0 +1,33 @@
+caso,escenario,capas_verificadas,evidencia_privada,resultado,estado
+1,Reintento técnico,OPFS + PostgreSQL,browser-s07-results.json; core-pg-utf8.json,"Misma clave, un efecto y recibo propio",APROBADO EN LAS CAPAS INDICADAS
+2,HTTP perdido tras commit,OPFS + HTTP + PostgreSQL,browser-transitions-results.json,CREATE recuperado sin nueva clave ni segundo efecto,APROBADO EN LAS CAPAS INDICADAS
+3,Dos bodegueros offline idénticos,Dos perfiles OPFS + PostgreSQL,browser-s07-results.json,"CREATED A; CONFLICT B, comando y hora B conservados",APROBADO EN LAS CAPAS INDICADAS
+4,Lotes distintos,Dos perfiles OPFS + PostgreSQL,"browser-s07-results.json, persona 42; core-pg-utf8.json",B conserva el lote original y queda en conflicto,APROBADO EN LAS CAPAS INDICADAS
+5,Turnos distintos,Dos perfiles OPFS + PostgreSQL,"browser-s07-results.json, persona 43",Turno B y observación originales conservados,APROBADO EN LAS CAPAS INDICADAS
+6,Orden inverso,Dos perfiles OPFS + PostgreSQL,"browser-s07-results.json, persona 41",Primero válido intacto; segundo conflicto propio,APROBADO EN LAS CAPAS INDICADAS
+7,Simultánea real,Dos perfiles OPFS + barreras HTTP + PostgreSQL,"browser-s07-results.json, 30 barreras",30/30 pares; dos recibos propios por par,APROBADO EN LAS CAPAS INDICADAS
+8,"Mismo operador, dos dispositivos",Dos perfiles OPFS + PostgreSQL,browser-same-operator-results.json,Intenciones distintas; no se fusionan por usuario,APROBADO EN LAS CAPAS INDICADAS
+9,Observaciones distintas,OPFS + PostgreSQL,"browser-s07-results.json, persona 43; core-pg-utf8.json",Datos originales de B preservados,APROBADO EN LAS CAPAS INDICADAS
+10,Snapshot antes del segundo POST,OPFS + snapshot real + PostgreSQL,"browser-s07-results.json, persona 40; client-noop-recovery-green.json",Snapshot ajeno no consume outbox B,APROBADO EN LAS CAPAS INDICADAS
+11,Cerrar antes de sincronizar,SQLite real + OPFS/PWA,client-noop-recovery-green.json; browser-pwa-resume-results.json,CREATE pendiente preservado al cambiar/reabrir binario,APROBADO EN LAS CAPAS INDICADAS
+12,Reapertura con conflicto,SQLite real + OPFS,browser-pwa-resume-results.json; browser-transitions-results.json,Conflicto y datos originales persisten,APROBADO EN LAS CAPAS INDICADAS
+13,Confirmar adicional,OPFS + PostgreSQL + auditoría,browser-s07-results.json; core-pg-utf8.json,"A intacto + excepción B vinculada, dos entregas",APROBADO EN LAS CAPAS INDICADAS
+14,Descartar explícitamente,OPFS + PostgreSQL + auditoría,browser-s07-results.json; core-pg-utf8.json,Una entrega y decisión DISCARD durable,APROBADO EN LAS CAPAS INDICADAS
+15,Revisar después,UI Chromium + OPFS,browser-s07-recovery-results.json; s07-review-later-final.png,Conserva conflicto; permite continuar sin modal,APROBADO EN LAS CAPAS INDICADAS
+16,Doble resolución,Tres perfiles OPFS + barreras HTTP,"browser-controls-results.json, 30 resolution-same",Una decisión; máximo un efecto adicional,APROBADO EN LAS CAPAS INDICADAS
+17,ACK de resolución perdido,OPFS + HTTP + PostgreSQL,browser-transitions-results.json,Recupera la decisión propia; no duplica excepción,APROBADO EN LAS CAPAS INDICADAS
+18,Desconexión durante resolución,OPFS + cierre completo,browser-transitions-results.json,"Propuesta durable, no confirmada hasta recibo",APROBADO EN LAS CAPAS INDICADAS
+19,Resoluciones contradictorias,Tres perfiles OPFS + barreras HTTP,"browser-controls-results.json, 30 resolution-opposite",Una aceptada; rechazo auditado; propuesta perdedora visible,APROBADO EN LAS CAPAS INDICADAS
+20,Cambio remoto antes de resolver,PostgreSQL + SQLite real,core-pg-utf8.json; client-noop-recovery-green.json,"409, nueva revisión explícita; intención original inmutable",APROBADO EN LAS CAPAS INDICADAS
+21,Heredado sin procedencia,PostgreSQL + SQLite real,core-pg-utf8.json; client-noop-recovery-green.json,No confirma UNCHANGED prestado ni inventa cuerpo perdido,APROBADO EN LAS CAPAS INDICADAS
+22,"Medianoche, misma fecha operacional",PostgreSQL real,core-pg-utf8.json,Relojes propios conservados con fecha operacional común,APROBADO EN LAS CAPAS INDICADAS
+23,Fechas operacionales distintas,PostgreSQL real,core-pg-utf8.json,Hechos distintos válidos con recibos propios,APROBADO EN LAS CAPAS INDICADAS
+24,MULTIPLE / WITH_WARNING,PostgreSQL + regresiones Client,core-pg-utf8.json; client-full-current.json,Repeticiones legítimas y advertencias preservadas,APROBADO EN LAS CAPAS INDICADAS
+25,Edición existente,PostgreSQL + SQLite real,core-pg-utf8.json; client-noop-recovery-green.json,Exige base; versión obsoleta/conflicto; original eliminado no crea reemplazo,APROBADO EN LAS CAPAS INDICADAS
+26,Permisos insuficientes,PostgreSQL real,core-pg-utf8.json,Sin resolución ni acceso a intención ajena,APROBADO EN LAS CAPAS INDICADAS
+27,Cambio de ámbito/sesión,SQLite real + tests de sesión,client-noop-recovery-green.json; client-full-current.json,Respuestas tardías/importaciones cercadas; no consumen trabajo ajeno,APROBADO EN LAS CAPAS INDICADAS
+28,Actualización PWA con conflictos,"Chromium SW + OPFS, binarios V3/S07",browser-pwa-resume-results.json,CREATE/conflicto/resolución/recibos sobreviven downgrade y retorno,APROBADO EN LAS CAPAS INDICADAS
+29,Capturar con conflictos anteriores,UI real + OPFS + PostgreSQL,browser-active-conflict-results.json; browser-latest-focused-results.json,"Foco automático, primer carácter conservado, conflictos anteriores siguen",APROBADO EN LAS CAPAS INDICADAS
+30,Tres intenciones o más,PostgreSQL real,core-pg-utf8.json,A regular intacta; B excepción; C conserva conflicto propio,APROBADO EN LAS CAPAS INDICADAS
+31,Resolver intención ajena,PostgreSQL real,core-pg-utf8.json,Propiedad y asignación verificadas antes de exponer evidencia,APROBADO EN LAS CAPAS INDICADAS
+32,Reutilización de resolución,PostgreSQL + OPFS,core-pg-utf8.json; browser-controls-results.json,No cambia registro original ni acción aceptada,APROBADO EN LAS CAPAS INDICADAS

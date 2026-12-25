@@ -1,5 +1,9 @@
 # Registro de hallazgos de sincronización
 
+## Actualización S07 — etapa 3, 21-12-2026
+
+Implementación independiente con validación funcional local completada en las capas indicadas, **NO-GO de publicación por regresión de rendimiento online R1/V3**. No cambia producción ni cierra el riesgo histórico todavía. [Informe final y trece respuestas](S07_VALIDATION_20261221.md), [arquitectura](S07_INDEPENDENT_OPERATIONS.md). El diagnóstico y las decisiones de etapa 1 que siguen se conservan como historia; «pendiente» en esa sección describe esa etapa.
+
 ## S07 — Pérdida de trazabilidad de intenciones independientes
 
 - Prioridad: **ALTA**.

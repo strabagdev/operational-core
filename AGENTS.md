@@ -124,3 +124,12 @@ No inventar comandos alternativos si estos existen en el repo.
 - Document every technically unavoidable incompatibility and a controlled rollback plan. Never silently reduce concurrency protection, receipt evidence or reconciliation coverage. Older binaries cannot be assumed to implement guarantees introduced later.
 - Extended compatibility is capability-based. Retain older pending formats and idempotency identity/hash evidence without an automatic age-based purge; do not expire or erase offline intentions. A supported older client/API profile needs evidence from its real binary. Announce removal at least two releases and 90 days in advance, preserve export/recovery paths, and never extend revoked authentication or authorization.
 - See docs/VERSION_COMPATIBILITY.md for the supported profiles, evidence levels, rollout/rollback gates and unavoidable limitations. Do not include S04–S06 or independent performance work in this compatibility scope.
+
+## Independent operational intentions — permanent integrity rule
+
+- Equal content never proves the identity of independent intentions. Operational facts retain their original command, author, capture time and own receipt.
+- Distinguish configurable STATE convergence from FACT recording; old configurations default to STATE. Never hardcode business labels or entity IDs in the engine.
+- Conflict decisions must be explicit, durable, idempotent and auditable. An exception is linked to an owned, centrally received conflict and never overwrites the original business record.
+- Reuse shared SQLite, outbox, sync, recovery and conflict surfaces. Do not introduce parallel queues or incident inboxes.
+- New guarantees must preserve local interaction after durable commit; no extra remote checks on the normal capture critical path without demonstrated necessity.
+- Capability loss retains intentions and decisions. Never retry FACT through a legacy endpoint, regenerate an idempotency key or confirm from another intention's equal snapshot.

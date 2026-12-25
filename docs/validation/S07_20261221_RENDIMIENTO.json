@@ -1,0 +1,294 @@
+[
+  {
+    "variant": "v3",
+    "scenario": "normal",
+    "durable": {
+      "median": 672.9,
+      "p95": 1094.9,
+      "p99": 1596.2,
+      "maximum": 1596.2,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 681.8,
+      "p95": 1126.9,
+      "p99": 1607.1,
+      "maximum": 1607.1,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 693.9,
+      "p95": 1161.6,
+      "p99": 1619.0,
+      "maximum": 1619.0,
+      "n": 30
+    },
+    "ack": {
+      "median": 1045.3,
+      "p95": 2341.8,
+      "p99": 2348.9,
+      "maximum": 2348.9,
+      "n": 30
+    },
+    "sqlQueueWait": {
+      "median": 31.8,
+      "p95": 345.9,
+      "p99": 461.9,
+      "maximum": 461.9,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 21.4,
+      "p95": 38.4,
+      "p99": 42.2,
+      "maximum": 42.2,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30
+  },
+  {
+    "variant": "v3",
+    "scenario": "offline",
+    "durable": {
+      "median": 66.2,
+      "p95": 95.7,
+      "p99": 150.1,
+      "maximum": 150.1,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 94.0,
+      "p95": 132.7,
+      "p99": 180.6,
+      "maximum": 180.6,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 108.2,
+      "p95": 146.7,
+      "p99": 194.9,
+      "maximum": 194.9,
+      "n": 30
+    },
+    "ack": null,
+    "sqlQueueWait": {
+      "median": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "maximum": 0.0,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 33.2,
+      "p95": 63.7,
+      "p99": 120.6,
+      "maximum": 120.6,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30,
+    "postReconnectAck": {
+      "median": 31963.4,
+      "p95": 37127.7,
+      "p99": 37401.3,
+      "maximum": 37401.3,
+      "n": 30
+    },
+    "ackNote": "No corresponde offline; postReconnectAck incluye espera deliberada antes de reconectar."
+  },
+  {
+    "variant": "v3",
+    "scenario": "consecutive",
+    "durable": {
+      "median": 1044.2,
+      "p95": 1624.6,
+      "p99": 2203.8,
+      "maximum": 2203.8,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 1054.6,
+      "p95": 1671.0,
+      "p99": 2216.5,
+      "maximum": 2216.5,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 1067.6,
+      "p95": 1719.4,
+      "p99": 2232.1,
+      "maximum": 2232.1,
+      "n": 30
+    },
+    "ack": {
+      "median": 1765.8,
+      "p95": 4204.7,
+      "p99": 4867.3,
+      "maximum": 4867.3,
+      "n": 30
+    },
+    "sqlQueueWait": {
+      "median": 65.5,
+      "p95": 164.6,
+      "p99": 199.5,
+      "maximum": 199.5,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 30.1,
+      "p95": 49.9,
+      "p99": 82.3,
+      "maximum": 82.3,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30
+  },
+  {
+    "variant": "s07",
+    "scenario": "normal",
+    "durable": {
+      "median": 1124.5,
+      "p95": 1763.9,
+      "p99": 1774.0,
+      "maximum": 1774.0,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 1134.7,
+      "p95": 1805.1,
+      "p99": 2710.2,
+      "maximum": 2710.2,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 1150.6,
+      "p95": 1844.5,
+      "p99": 2716.5,
+      "maximum": 2716.5,
+      "n": 30
+    },
+    "ack": {
+      "median": 1762.4,
+      "p95": 2718.0,
+      "p99": 2789.3,
+      "maximum": 2789.3,
+      "n": 30
+    },
+    "sqlQueueWait": {
+      "median": 108.4,
+      "p95": 538.4,
+      "p99": 553.8,
+      "maximum": 553.8,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 9.1,
+      "p95": 32.3,
+      "p99": 41.4,
+      "maximum": 41.4,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30
+  },
+  {
+    "variant": "s07",
+    "scenario": "offline",
+    "durable": {
+      "median": 50.0,
+      "p95": 82.4,
+      "p99": 97.1,
+      "maximum": 97.1,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 80.8,
+      "p95": 127.7,
+      "p99": 136.3,
+      "maximum": 136.3,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 94.1,
+      "p95": 140.5,
+      "p99": 157.2,
+      "maximum": 157.2,
+      "n": 30
+    },
+    "ack": null,
+    "sqlQueueWait": {
+      "median": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "maximum": 0.0,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 19.6,
+      "p95": 37.4,
+      "p99": 54.4,
+      "maximum": 54.4,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30,
+    "postReconnectAck": {
+      "median": 33254.0,
+      "p95": 37808.4,
+      "p99": 38052.7,
+      "maximum": 38052.7,
+      "n": 30
+    },
+    "ackNote": "No corresponde offline; postReconnectAck incluye espera deliberada antes de reconectar."
+  },
+  {
+    "variant": "s07",
+    "scenario": "consecutive",
+    "durable": {
+      "median": 1399.4,
+      "p95": 1941.8,
+      "p99": 1973.2,
+      "maximum": 1973.2,
+      "n": 30
+    },
+    "nextRutReady": {
+      "median": 1408.5,
+      "p95": 1991.0,
+      "p99": 2021.2,
+      "maximum": 2021.2,
+      "n": 30
+    },
+    "firstCharacter": {
+      "median": 1420.8,
+      "p95": 2043.3,
+      "p99": 2067.1,
+      "maximum": 2067.1,
+      "n": 30
+    },
+    "ack": {
+      "median": 2166.5,
+      "p95": 3839.3,
+      "p99": 4150.9,
+      "maximum": 4150.9,
+      "n": 30
+    },
+    "sqlQueueWait": {
+      "median": 97.8,
+      "p95": 253.8,
+      "p99": 281.7,
+      "maximum": 281.7,
+      "n": 30
+    },
+    "sqlTransaction": {
+      "median": 9.7,
+      "p95": 23.0,
+      "p99": 26.0,
+      "maximum": 26.0,
+      "n": 30
+    },
+    "errors": 0,
+    "integrity": 30
+  }
+]

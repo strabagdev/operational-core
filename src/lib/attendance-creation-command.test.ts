@@ -7,7 +7,7 @@ const row=(key="B")=>({entityRecordId:"remote",clientRequestId:key,responseBody:
 it("scopes read provenance to completed idempotency for the authorized app, contract, view, entity and returned IDs",async()=>{
  mocks.findMany.mockResolvedValue([row()]);
  expect((await attendanceCreationCommands(scope,["remote"])).get("remote")).toEqual({version:1,clientRequestId:"B",recordId:"remote",subjectRecordId:"person",contractId:"contract",appViewId:"view",targetEntityTypeId:"events",date:scope.date});
- expect(mocks.findMany).toHaveBeenCalledWith({where:{externalAppId:"app",contractId:"contract",entityTypeId:"events",operation:"workflow:state-update:contract:view",entityRecordId:{in:["remote"]},completedAt:{not:null}},select:{entityRecordId:true,clientRequestId:true,responseBody:true}});
+ expect(mocks.findMany).toHaveBeenCalledWith({where:{externalAppId:"app",contractId:"contract",entityTypeId:"events",operation:{in:["workflow:state-update:contract:view","workflow:state-update-resolution:contract:view"]},entityRecordId:{in:["remote"]},completedAt:{not:null}},select:{entityRecordId:true,clientRequestId:true,responseBody:true}});
 });
 it("never guesses creation identity from an update, malformed response or ambiguous creation",async()=>{
  for(const rows of [[{...row(),responseBody:{appView:{id:"view"},result:{result:"UPDATED",recordId:"remote",subjectRecordId:"person"}}}],

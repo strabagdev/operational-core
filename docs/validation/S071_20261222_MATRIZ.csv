@@ -1,0 +1,9 @@
+caso,capas,resultado,alcance
+A,OPFS+HTTP+PostgreSQL,PASS,ACK perdido y reenvío propio; un efecto
+B,Dos perfiles OPFS+PostgreSQL,PASS,Dos intenciones; un CREATED y un CONFLICT
+C,Dos perfiles OPFS+PostgreSQL,PASS,Orden inverso conserva identidad
+D,OPFS+snapshot real+PostgreSQL,PASS,Snapshot ajeno no confirma B
+E,Chromium cierre/reapertura+OPFS,PASS,Misma outbox y conflicto
+F,OPFS+HTTP+PostgreSQL,PASS,Adicional y DISCARD durables; resolución idempotente
+G,PostgreSQL,PASS,STATE converge; FACT genérico compuesto independiente
+H,OPFS+sync compartido+unit/SQLite V2.1,PASS POR CAPAS,Conflicto no bloquea otra operación; temporizador FACT bajo carga pendiente S07.2
