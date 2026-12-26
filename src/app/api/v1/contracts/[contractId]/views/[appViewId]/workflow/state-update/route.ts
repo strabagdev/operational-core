@@ -1,7 +1,8 @@
+import { legacyFactConflictRequiresUpgrade } from "@/lib/operation-integrity";
 import { revisionBoundRead } from "@/lib/revision-bound-read";
 import { requireApiContractAccess } from "@/lib/api-auth";
 import { applyApiDiagnosticsHeaders, createApiServerTiming } from "@/lib/api-diagnostics";
-import { badRequest, success } from "@/lib/api-response";
+import { apiError, badRequest, success } from "@/lib/api-response";
 import {
   getStateUpdateWorkflow,
   getStateUpdateCurrentBatch,
@@ -105,7 +106,13 @@ export async function POST(
       return applyApiDiagnosticsHeaders(result.response, request, timing.finish("domain_error", result.response.status));
     }
 
-    const response = success(result.data);
+    // The engine transaction (including idempotent replays) has completed here.
+    // Old clients must not expose an owned FACT conflict as STATE convergence.
+    const response = legacyFactConflictRequiresUpgrade(body.body, result.data.result)
+      ? apiError({ status: 426, code: "INDEPENDENT_OPERATION_CLIENT_UPDATE_REQUIRED",
+          message: "Actualiza Client para resolver esta entrega independiente. La intención y su recibo se conservan.",
+          headers: { "Cache-Control": "no-store" } })
+      : success(result.data);
 
     timing.mark("response_serialization");
     return applyApiDiagnosticsHeaders(response, request, timing.finish("ok", response.status));

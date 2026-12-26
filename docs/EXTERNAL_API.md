@@ -2104,3 +2104,8 @@ recordId}; that response is a current representation, never the original write v
 Old Clients keep the safe CREATE_RECEIPT_UNAVAILABLE response for those historical keys.
 Payload mismatch/orphans/corrupt modern receipts are not downgraded. No schema change.
 Full contract, legacy profile and limits: [VERSION_COMPATIBILITY.md](VERSION_COMPATIBILITY.md).
+
+
+## S07.4 — conflictos FACT en transporte legacy
+
+Tras persistir atómicamente intención y recibo, POST state-update devuelve426 INDEPENDENT_OPERATION_CLIENT_UPDATE_REQUIRED para un conflicto FACT sin comando independentOperation validado. No altera el recibo central ni respuestas STATE/modernas/aceptadas. V2.1 conserva failed/outbox y requiere actualizar para resolver, sin ofrecer convergencia STATE. Replays mantienen la guarda. Los conflictos ya expuestos por una versión anterior requieren actualizar el perfil. Publicación y activación FACT separadas.

@@ -53,3 +53,14 @@ export function operationPoliciesEqual(left:string,right:string){
  const normalize=(key:string)=>{const parts=JSON.parse(key);if(!Array.isArray(parts)||parts[0]!==1||!parts[1]||parts[1].version!==1||parts[1].semantics!=="FACT")throw Error("INVALID_OPERATION_POLICY");return canonical([parts[0],{version:parts[1].version,semantics:parts[1].semantics},...parts.slice(2)]);};
  try{return normalize(left)===normalize(right);}catch{return false;}
 }
+
+/** Transport guard only: call after the engine committed its owned receipt. */
+export function legacyFactConflictRequiresUpgrade(
+  command: unknown,
+  result: { result: string; operationReceipt?: OperationReceipt },
+): boolean {
+  const capable = !!command && typeof command === "object" &&
+    !!(command as { independentOperation?: unknown }).independentOperation;
+  return !capable && result.result === "CONFLICT" &&
+    result.operationReceipt?.semantics === "FACT" && result.operationReceipt.outcome === "CONFLICT";
+}

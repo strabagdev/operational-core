@@ -1169,3 +1169,8 @@ queue, namespace, auth or frozen-command changes. See [VERSION_COMPATIBILITY.md]
 ## S07 — límite conocido de la confirmación por igualdad
 
 La confirmación de estado equivalente no garantiza propiedad de una intención operacional independiente. ONE_PER_DAY puede confirmar B como UNCHANGED sobre A y adoptar su hora; ciertos snapshots pueden cerrar B sin POST propio. El hallazgo es ALTA, CONFIRMADO/PENDIENTE DE CORRECCIÓN; no se corrige con S01–S03. Ver [registro S07](SYNC_FINDINGS.md). Los criterios de revisión/pendientes y los recibos RECORDS S01 no deben interpretarse como un ledger de intenciones STATE_UPDATE. La publicación exige una decisión explícita sobre este riesgo residual.
+
+
+## S07.4 — conflictos FACT en transporte legacy
+
+Tras persistir atómicamente intención y recibo, POST state-update devuelve426 INDEPENDENT_OPERATION_CLIENT_UPDATE_REQUIRED para un conflicto FACT sin comando independentOperation validado. No altera el recibo central ni respuestas STATE/modernas/aceptadas. V2.1 conserva failed/outbox y requiere actualizar para resolver, sin ofrecer convergencia STATE. Replays mantienen la guarda. Los conflictos ya expuestos por una versión anterior requieren actualizar el perfil. Publicación y activación FACT separadas.
