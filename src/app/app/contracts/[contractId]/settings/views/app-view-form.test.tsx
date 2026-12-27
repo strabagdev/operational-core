@@ -609,6 +609,14 @@ describe("AppViewForm", () => {
     expect(html).toContain('name="contextFieldIds"');
   });
 
+
+  it("locks inherited required fields and reopens the saved state default",()=>{
+    const inherited=entityTypes.map(e=>({...e,fields:e.fields.map(f=>({...f,required:f.id==="status_field"}))}));
+    const html=renderToStaticMarkup(<AppViewForm action={noopAction} entityTypes={inherited} initialValues={{active:true,config:{type:"WORKFLOW",workflowKey:"state-update",sourceEntityTypeId:"people",targetEntityTypeId:"attendance",subjectFieldId:"person_field",dateFieldId:"date_field",stateFields:[{fieldId:"status_field",required:false,defaultOptionId:"absent_option"}],extraFieldIds:[],uniqueness:{mode:"subject-date"},historyMode:"update-current"},name:"Generic",slug:"generic",sortOrder:0,type:"WORKFLOW"}} submitLabel="Guardar experiencia"/>);
+    expect(html).toContain("Obligatorio por la entidad");
+    expect(html).toMatch(/aria-label="Estado: obligatorio por la entidad"[^>]*checked=""/);
+    expect(html).toContain('value="absent_option" selected=""');
+  });
   it("renders compatible STATE_UPDATE state fields without duplicating extras", () => {
     const html = renderToStaticMarkup(
       <AppViewForm

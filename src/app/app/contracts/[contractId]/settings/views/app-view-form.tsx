@@ -33,7 +33,7 @@ import {
 import { EntityIcon } from "@/components/entity-icon";
 import { IconPicker, getIconPickerFormValue } from "@/components/icon-picker";
 import { Button } from "@/components/ui/button";
-import { getRelationConfig } from "@/lib/field-validation";
+import { getRelationConfig, parseFieldConfig } from "@/lib/field-validation";
 import {
   Sheet,
   SheetContent,
@@ -87,6 +87,7 @@ type AppViewEntityTypeOption = {
       value: string;
     }>;
     multiple?: boolean;
+    required?: boolean;
     searchable?: boolean;
     type: string;
   }>;
@@ -310,14 +311,12 @@ export function AppViewForm({
         ? initialValues.config.extraFieldIds
         : [])),
   );
+  const [stateFieldDefaultOverrides, setStateFieldDefaultOverrides] = useState<Record<string, string>>({});
   const stateFieldDefaultOptionIds = Object.fromEntries(
-    Array.from(stateFieldIds).map((fieldId) => [
-      fieldId,
-      valueFromState(state, `stateFieldDefaultOptionId:${fieldId}`) ||
-        (initialValues?.config.type === "WORKFLOW" && initialValues.config.workflowKey === "state-update"
-          ? initialValues.config.stateFields.find((field) => field.fieldId === fieldId)?.defaultOptionId ?? ""
-          : ""),
-    ]),
+    Array.from(stateFieldIds).map(fieldId => [fieldId, stateFieldDefaultOverrides[fieldId] ?? valueFromState(state,
+      `stateFieldDefaultOptionId:${fieldId}`,
+      initialValues?.config.type === "WORKFLOW" && initialValues.config.workflowKey === "state-update"
+        ? initialValues.config.stateFields.find(field => field.fieldId === fieldId)?.defaultOptionId ?? "" : "")]),
   );
   const [uniquenessMode, setUniquenessMode] = useState(
     valueFromState(state, "uniquenessMode") ||
@@ -856,6 +855,7 @@ export function AppViewForm({
           historyMode={historyMode}
           requiredStateFieldIds={requiredStateFieldIds}
           stateFieldDefaultOptionIds={stateFieldDefaultOptionIds}
+          setStateFieldDefaultOptionIds={setStateFieldDefaultOverrides}
           reportTimeAllowChange={reportTimeAllowChange}
           reportTimeDefaultPeriod={reportTimeDefaultPeriod}
           reportTimeMode={reportTimeMode}
@@ -3897,6 +3897,7 @@ function ConfigFields({
   presentationMode,
   requiredStateFieldIds,
   stateFieldDefaultOptionIds,
+  setStateFieldDefaultOptionIds,
   reportTimeAllowChange,
   reportTimeDefaultPeriod,
   reportTimeMode,
@@ -3993,6 +3994,7 @@ function ConfigFields({
   presentationMode: string;
   requiredStateFieldIds: Set<string>;
   stateFieldDefaultOptionIds: Record<string, string>;
+  setStateFieldDefaultOptionIds: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   reportTimeAllowChange: boolean;
   reportTimeDefaultPeriod: string;
   reportTimeMode: string;
@@ -4233,9 +4235,9 @@ function ConfigFields({
                   key={field.id}
                   label={`Opción por defecto · ${field.name}`}
                   name={`stateFieldDefaultOptionId:${field.id}`}
-                  onChange={() => undefined}
+                  onChange={value => setStateFieldDefaultOptionIds(current => ({ ...current, [field.id]: value }))}
                   options={field.options.filter((option) => option.isActive)}
-                  value={stateFieldDefaultOptionIds[field.id] ?? ""}
+                  value={field.options.some(option => option.isActive && option.id === stateFieldDefaultOptionIds[field.id]) ? stateFieldDefaultOptionIds[field.id] : ""}
                   includeEmpty
                 />
               ))}
@@ -5015,10 +5017,14 @@ function FieldChecklist({
               />
               {field.name}
             </label>
+            {requiredName && selected.has(field.id) && (field.required || parseFieldConfig(field.config).validation.required) && requiredSelected?.has(field.id)
+              ? <input type="hidden" name={requiredName} value={field.id} /> : null}
             {requiredName && selected.has(field.id) ? (
               <label className="ml-6 flex items-center gap-2 text-xs text-muted-foreground">
                 <input
-                  checked={requiredSelected?.has(field.id) ?? false}
+                  checked={Boolean(field.required || parseFieldConfig(field.config).validation.required || requiredSelected?.has(field.id))}
+                  disabled={Boolean(field.required || parseFieldConfig(field.config).validation.required)}
+                  aria-label={field.required || parseFieldConfig(field.config).validation.required ? `${field.name}: obligatorio por la entidad` : undefined}
                   className="h-3.5 w-3.5"
                   name={requiredName}
                   onChange={(event) => {
@@ -5034,7 +5040,7 @@ function FieldChecklist({
                   type="checkbox"
                   value={field.id}
                 />
-                Obligatorio
+                {field.required || parseFieldConfig(field.config).validation.required ? "Obligatorio por la entidad" : "Obligatorio"}
               </label>
             ) : null}
           </div>

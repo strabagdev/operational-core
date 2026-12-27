@@ -641,6 +641,18 @@ describe("AppView config validation", () => {
     ).rejects.toThrow("El campo Estado debe ser de selección simple.");
   });
 
+
+  it.each(["present_option","absent_option",""])("persists changed or removed SELECT default through the existing form contract: %s",async defaultOption=>{
+    entityTypeFindFirst.mockResolvedValueOnce(entityType({id:"equipment",name:"Equipos"}) as never).mockResolvedValueOnce(stateUpdateEntityType() as never);
+    await createAppView("contract_1","user_1",getAppViewInput(formData({type:"WORKFLOW",workflowKey:"state-update",sourceEntityTypeId:"equipment",targetEntityTypeId:"attendance",subjectFieldId:"person_field",dateFieldId:"date_field",historyMode:"update-current",uniquenessMode:"subject-date",stateFieldIds:["status_field"],requiredStateFieldIds:[],"stateFieldDefaultOptionId:status_field":defaultOption})));
+    expect(appViewCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({config:expect.objectContaining({stateFields:[{fieldId:"status_field",required:false,defaultOptionId:defaultOption||undefined}]})})}));
+  });
+  it("rejects a new workflow that cannot satisfy a hidden required entity field",async()=>{
+    const target=stateUpdateEntityType();target.fields.push(attendanceField("hidden_required","TEXT",{name:"Required context",required:true}));
+    entityTypeFindFirst.mockResolvedValueOnce(entityType({id:"equipment",name:"Equipos"}) as never).mockResolvedValueOnce(target as never);
+    await expect(createAppView("contract_1","user_1",getAppViewInput(formData({type:"WORKFLOW",workflowKey:"state-update",sourceEntityTypeId:"equipment",targetEntityTypeId:"attendance",subjectFieldId:"person_field",dateFieldId:"date_field",historyMode:"update-current",uniquenessMode:"subject-date",stateFieldIds:["status_field"]})))).rejects.toThrow("Incluye los campos obligatorios");
+    expect(appViewCreate).not.toHaveBeenCalled();
+  });
   it("creates a valid state-update workflow with multiple state fields", async () => {
     entityTypeFindFirst
       .mockResolvedValueOnce(entityType({ id: "equipment", name: "Equipos" }) as never)

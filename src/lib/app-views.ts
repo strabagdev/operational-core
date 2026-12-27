@@ -19,7 +19,7 @@ import {
 import { getAuthorizedContractAdmin } from "./contracts";
 import { dateOnlyToUtcDate } from "./date-only";
 import { isEntityIconKey } from "./entity-icons";
-import { getRelationConfig } from "./field-validation";
+import { getRelationConfig, parseFieldConfig } from "./field-validation";
 import { panelRelatedFieldId } from "./panel-related-fields";
 import { prisma } from "./prisma";
 import {
@@ -551,6 +551,7 @@ export async function getAppViewAdminData(contractId: string, userId: string) {
             key: true,
             multiple: true,
             searchable: true,
+            required: true,
             name: true,
             config: true,
             options: {
@@ -3016,6 +3017,7 @@ function validateStateUpdateAppViewFields({
     id: string;
     isActive: boolean;
     multiple: boolean;
+    required?: boolean;
     name: string;
     options: Array<{ id: string; isActive: boolean }>;
     type: string;
@@ -3087,6 +3089,12 @@ function validateStateUpdateAppViewFields({
     config.dateFieldId,
     ...config.stateFields.map((field) => field.fieldId),
   ].filter(Boolean));
+  const writableOrAutomatic = new Set([...configuredFieldIds, ...config.extraFieldIds,
+    ...(config.uniqueness.mode === "subject-date-fields" ? config.uniqueness.fieldIds ?? [] : []),
+    ]);
+  const unavailable = targetFields.filter(field => field.isActive && (field.required || parseFieldConfig(field.config).validation.required) &&
+    !writableOrAutomatic.has(field.id) && parseFieldConfig(field.config).defaultValue === undefined);
+  if (unavailable.length) throw new AppViewConfigError(`Incluye los campos obligatorios de la entidad o configura un valor automático válido: ${unavailable.map(field=>field.name).join(", ")}.`, "stateFieldIds");
   const extraFieldIds = new Set<string>();
   for (const extraFieldId of config.extraFieldIds) {
     if (extraFieldIds.has(extraFieldId)) {

@@ -161,7 +161,7 @@ export function serializeApiEntityField(field: ApiEntityFieldInput): ApiEntityFi
       ? { options: field.options.map(serializeApiFieldOption) }
       : {}),
     order: field.sortOrder,
-    required: field.required,
+    required: Boolean(field.required || parsedConfig.validation.required),
     searchable: field.searchable,
     type: field.type,
     unique: field.isUnique,

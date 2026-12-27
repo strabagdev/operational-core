@@ -209,6 +209,25 @@ describe("state-update dated subject current selection", () => {
 });
 
 describe("state-update workflow runtime", () => {
+  it("inherits entity required fields without changing the stored experience and permits stronger optional rules", async()=>{
+    const config=stateConfig();config.stateFields=[{fieldId:"operational_field",required:false},{fieldId:"availability_field",required:true}];
+    appViewFindFirst.mockResolvedValue(appView({config}) as never);
+    const result=await getStateUpdateWorkflow(query());
+    expect(result.ok).toBe(true);if(!result.ok)throw Error("Expected configured workflow");
+    expect(result.data.stateFields).toEqual(expect.arrayContaining([
+      expect.objectContaining({field:expect.objectContaining({id:"operational_field",required:true}),required:true}),
+      expect.objectContaining({field:expect.objectContaining({id:"availability_field",required:false}),required:true}),
+    ]));
+    expect(config.stateFields[0].required).toBe(false);
+  });
+  it("does not allow a false workflow restriction to clear an entity-required state",async()=>{
+    appViewFindFirst.mockResolvedValue(appView({config:{...stateConfig(),stateFields:[{fieldId:"operational_field",required:false}]}}) as never);
+    const result=await saveStateUpdateWorkflow(saveBody({states:{},extraValues:{}}));
+    expect(result.ok).toBe(false);if(result.ok)throw Error("Incomplete capture accepted");
+    expect((await result.response.json()).error.code).toBe("INVALID_FIELD_VALUE");
+    expect(tx.entityRecord.create).not.toHaveBeenCalled();
+  });
+
   it("does not return all subjects by default and exposes state metadata", async () => {
     const result = await getStateUpdateWorkflow(query());
 

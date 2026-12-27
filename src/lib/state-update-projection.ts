@@ -190,7 +190,7 @@ function stateUpdateCurrentProjectionFields(context: StateUpdateContext): StateU
             })),
         } : {}),
         order: field.sortOrder,
-        required: stateField.required,
+        required: field.required || stateField.required,
         searchable: false,
         type: field.type,
         unique: false,

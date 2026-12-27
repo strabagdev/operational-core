@@ -32,6 +32,7 @@ import { dateOnlyInputValue, dateOnlyToUtcDate } from "@/lib/date-only";
 import { buildEntityRecordDisplayName } from "@/lib/entity-record-display";
 import {
   FieldValidationError,
+  parseFieldConfig,
   fieldInputName,
   getRelationConfig,
   isEmptySerializedValue,
@@ -1313,7 +1314,7 @@ async function resolveRequestedStates({
       const values = await validateEntityValues({
         fields: [{
           ...field,
-          required: context.config.stateFields.find((item) => item.fieldId === fieldId)?.required ?? false,
+          required: field.required || (context.config.stateFields.find((item) => item.fieldId === fieldId)?.required ?? false),
         }],
         formData,
         mode: "edit",
@@ -1993,7 +1994,7 @@ async function buildStateUpdateMutation({
   }
 
   try {
-    const valueFields = stateUpdateValueValidationFields(context);
+    const valueFields = stateUpdateValueValidationFields(context, !existing);
     const values = await validateEntityValues({
       fields: valueFields,
       formData,
@@ -2439,7 +2440,7 @@ export function serializeStateFields(context: StateUpdateContext) {
     return {
       defaultOptionId: stateField.defaultOptionId ?? null,
       field: serializeApiEntityField(field),
-      required: stateField.required,
+      required: Boolean(field.required || parseFieldConfig(field.config).validation.required || stateField.required),
       options: context.stateOptionsByFieldId.get(field.id)?.map((option) => ({
         optionId: option.id,
         label: option.label,
@@ -2489,16 +2490,17 @@ function workflowValueFieldIds(config: StateUpdateWorkflowConfig) {
   ];
 }
 
-function stateUpdateValueValidationFields(context: StateUpdateContext) {
+function stateUpdateValueValidationFields(context: StateUpdateContext, creating = false) {
   const stateRequiredByFieldId = new Map(
     context.config.stateFields.map((field) => [field.fieldId, field.required]),
   );
   const valueFieldIds = new Set(workflowValueFieldIds(context.config));
 
   return context.targetEntityType.fields
-    .filter((field) => valueFieldIds.has(field.id))
+    .filter((field) => valueFieldIds.has(field.id) || creating && (field.required || parseFieldConfig(field.config).validation.required) && parseFieldConfig(field.config).defaultValue !== undefined)
     .map((field) => stateRequiredByFieldId.has(field.id)
-      ? { ...field, required: stateRequiredByFieldId.get(field.id) ?? false }
+      ? { ...field, required: Boolean(field.required || parseFieldConfig(field.config).validation.required || stateRequiredByFieldId.get(field.id)),
+          config: {...parseFieldConfig(field.config), validation:{...parseFieldConfig(field.config).validation, required:Boolean(field.required || parseFieldConfig(field.config).validation.required || stateRequiredByFieldId.get(field.id))}} }
       : field.id === context.config.captureTime?.fieldId ? { ...field, required: false, config: null } : field);
 }
 

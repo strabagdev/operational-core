@@ -22,7 +22,7 @@ vi.mock("./audit", async importOriginal => {
  }};
 });
 
-const suite = process.env.S07_PG === "1" ? describe.sequential : describe.skip;
+const suite = process.env.S07_PG === "1" || process.env.VALIDATION_RECOVERY_PG === "1" ? describe.sequential : describe.skip;
 const prefix = "independent_intent_" + randomUUID().replaceAll("-", "").slice(0, 12);
 const id = (key: string) => prefix + "_" + key;
 const f = Object.fromEntries(["org", "user", "denied", "operatorB", "contract", "source", "target", "catalog", "subject", "date", "status", "choice", "relation", "observation", "a", "b", "c", "one", "lot1", "lot2", "app"].map(key => [key, id(key)]));
@@ -37,7 +37,12 @@ async function rows(person: string, date = day) { return prisma.entityRecord.fin
 
 suite("legacy write identity on validated local PostgreSQL", () => {
  beforeAll(async () => {
-  if (!(await assertSyncCriticalPostgresTarget())) {
+  if (process.env.VALIDATION_RECOVERY_PG === "1") {
+    const url=new URL(process.env.DATABASE_URL??"");
+    if(url.hostname!=="127.0.0.1" || url.port!=="25432" || url.pathname!=="/lf_test" || url.username!=="lf_owner" || url.searchParams.get("schema")!=="lf_v3_offline") throw Error("ISOLATED_VALIDATION_RECOVERY_TARGET_REQUIRED");
+    const [target]=await prisma.$queryRaw<Array<{database:string;role:string;schema:string}>>`SELECT current_database() AS database,current_user AS role,current_schema() AS schema`;
+    expect(target).toEqual({database:"lf_test",role:"lf_owner",schema:"lf_v3_offline"});
+  } else if (!(await assertSyncCriticalPostgresTarget())) {
   const url = new URL(process.env.DATABASE_URL ?? "");
   if (url.hostname !== "127.0.0.1" || url.port !== "5432" || url.pathname !== "/opco_development" || decodeURIComponent(url.username) !== "opco_dev") throw Error("LOCAL_DATABASE_REQUIRED");
   const [connection] = await prisma.$queryRaw<Array<{ database: string; role: string; address: string }>>`SELECT current_database() AS database,current_user AS role,inet_server_addr()::text AS address`;
@@ -218,6 +223,20 @@ suite("legacy write identity on validated local PostgreSQL", () => {
   await fact();const current=await prisma.appView.findUniqueOrThrow({where:{id:view}});await prisma.appView.update({where:{id:otherView},data:{active:false}});await prisma.appView.update({where:{id:view},data:{config:{...(current.config as object),repetitionPolicy:policy}}});
   try{const person=policy==="MULTIPLE"?people[31]:people[32],meta={repetitionPolicy:policy,repetitionAcknowledged:true,eventOccurredAt:"2026-11-03T14:00:00.000Z"};const command=body(policy+"_A",person,meta);const a=result(await save(command)),b=result(await save(body(policy+"_B",person,{...meta,eventOccurredAt:"2026-11-03T15:00:00.000Z"}),view,f.operatorB));expect(a.result).toBe("CREATED");expect(b.result).toBe("CREATED");expect(result(await save(command))).toEqual(a);expect(await rows(person)).toHaveLength(2);}
   finally{await prisma.appView.update({where:{id:view},data:{config:current.config!}});await prisma.appView.update({where:{id:otherView},data:{active:true}});}
+ });
+
+ it("validation rejection rolls back every effect; a corrected successor creates exactly one accepted fact",async()=>{
+  await fact();const person=people[79];
+  const rejected=await save(body("validation_rejected",person,{extraValues:{[f.relation]:f.lot1}}));
+  expect(rejected.ok).toBe(false);if(rejected.ok)throw Error("Incomplete fact was accepted");
+  expect(rejected.response.status).toBe(400);
+  const error=await rejected.response.json();expect(error.error.code).toBe("INVALID_FIELD_VALUE");
+  expect(error.error.details).toMatchObject({entityTypeId:f.target,fields:expect.arrayContaining([expect.objectContaining({fieldId:f.choice,source:"extra"})])});
+  expect(await rows(person)).toHaveLength(0);
+  expect(await prisma.apiIdempotencyKey.count({where:{clientRequestId:id("validation_rejected"),contractId:f.contract}})).toBe(0);
+  const command=body("validation_corrected",person);const first=result(await save(command));expect(first.result).toBe("CREATED");
+  expect(result(await save(command))).toEqual(first);expect(await rows(person)).toHaveLength(1);
+  const again=result(await save(body("validation_rejected",person,{extraValues:{[f.relation]:f.lot1}})));expect(again.result).toBe("CONFLICT");expect(await rows(person)).toHaveLength(1);
  });
 
 });

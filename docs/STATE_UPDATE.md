@@ -1,3 +1,13 @@
+## Validación heredada y predeterminados — candidato local 27-12-2026
+
+Los estados publicados por el workflow son obligatorios cuando lo exige la entidad o la experiencia. La experiencia sólo añade restricciones: no rebaja la base. La validación autoritativa combina ambas sobre valores existentes y solicitados, manteniendo las comprobaciones previas del comando. No se reescriben masivamente configuraciones. Los defaults automáticos legítimos de campos obligatorios no expuestos se consideran al crear; un flujo nuevo no puede guardarse si omite campos obligatorios sin valor automático disponible. Los roles sujeto/fecha/identidad ya suministrados no se piden otra vez.
+
+El editor recibe required de la entidad, muestra «Obligatorio por la entidad» y bloquea su desactivación. No persiste la regla derivada como restricción nueva del flujo; conserva las restricciones explícitas anteriores. El selector default SELECT tiene estado local editable, permite cambiar/eliminar, recupera la opción guardada y no publica una opción incompatible o inactiva. No se asignan resultados favorables automáticamente. Sin modelos, protocolo ni migraciones nuevos.
+
+La recuperación de altas rechazadas se implementa en Client usando el contrato existente. La prueba dirigida PostgreSQL acredita INVALID_FIELD_VALUE/HTTP400 después del rollback sin registro ni idempotencia aceptada; una sucesora válida crea un registro y su replay es idempotente. Una intención vieja distinta posterior conserva el conflicto FACT. No se amplía este permiso a cualquier error400, conflictos o respuestas inciertas.
+
+Validación dirigida del candidato: tests de configuración/runtime/serialización, PostgreSQL sintético local y SQLite real en Client. Las matrices completas y el recorrido visual del bundle final no se repiten aquí; no constituye autorización de publicación. Los dos fallos de textos REPORT del editor también se reproducen en origin/main y permanecen fuera del alcance.
+
 ## S07.1 — integración con Local-first V2.1
 
 Las garantías S07 STATE/FACT se integran sobre Client e7804aa conservando el scheduler y admisión publicados. Sin cambios de esquema ni activación productiva. [Validación por capas y pendientes S07.2](S071_INTEGRATION_20261222.md).
@@ -1190,3 +1200,5 @@ Este ajuste no modifica Core escritor, Client, persistencia, recibos, reconcilia
 La primera pregunta «¿Qué quieres hacer?» distingue mantener información actualizada de registrar acciones independientes. Es una proyección de la combinación efectiva, no un parámetro persistido ni una equivalencia FACT/STATE. Al cargar no cambia ninguna declaración. Una elección explícita de intención independiente con append conserva STATE/ausencia de declaración; cuando hay actualización por identidad necesita la protección independiente existente. Las repeticiones siguen siendo una decisión distinta y usan solo los valores ya soportados. No hay otro selector de semántica o tipo de operación. Las excepciones autorizadas conservan su control contextual. Al cambiar destino se limpia también la selección local de identidad.
 
 Terminología visible del editor: «Flujo de trabajo», «Lista de opciones» y «Relación». El antiguo texto «Estado por defecto de checking» significa el valor inicial al registrar, no una espera de verificación: se presenta como «Estado predeterminado al registrar». Los identificadores y valores internos, incluidas las etiquetas configuradas por el administrador, no se traducen.
+
+Cierre dirigido local: 280 pruebas aprobadas y dos fallos de etiquetas REPORT preexistentes (también reproducidos en main); una integración PostgreSQL real dirigida aprobada. Typecheck, lint dirigido y build webpack aprobados. Se reutilizaron dependencias locales conservadas; la primera colección del build sin AUTH_SECRET falló y se repitió con secretos sintéticos de laboratorio, sin leer configuración productiva. Sin pruebas masivas ni modificaciones productivas.
