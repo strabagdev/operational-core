@@ -1,3 +1,9 @@
+## Estado vigente — Línea Base Operativa 1.0 — 27-12-2026
+
+**Establecida.** Core `b94ff9ea433cee4fdf50c94904314f1e50fd994e`, Client `9157839fd0a42b7510290373df36c8a43d2165d5`, versión `2026.12.27.1`; ambos deployments SUCCESS. Tres correcciones publicadas y verificadas, operación B original recuperada sin duplicar ni sobrescribir A. Dos fallos preexistentes REPORT aceptados como pendientes independientes. [Identidad, garantías, recuperación y aceptación](LINEA_BASE_OPERATIVA.md); [backlog único](BACKLOG.md).
+
+Las secciones siguientes son **historia de desarrollo**, incluidos estados NO-GO, candidatos locales o activaciones que no describen la configuración productiva actual. No autorizan reejecutar pruebas ni iniciar pendientes automáticamente.
+
 ## Publicación controlada A01.1 + S07 — 25-12-2026
 
 FACT permanece desactivado. [Alcance, actualización, compatibilidad y rollback](PUBLICATION_A011_S07_20261225.md). Identidad y resultados efectivos se registran en el informe de cierre externo.
