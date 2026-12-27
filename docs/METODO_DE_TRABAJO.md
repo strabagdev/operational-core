@@ -10,3 +10,7 @@ Simplifica cada cambio sin perder funciones productivas. Aplica esta pauta dentr
 6. **Cierra cuando se cumpla el objetivo.** Resume qué cambió, qué se verificó y cualquier riesgo o bloqueo real. Evita otra ronda por mejoras opcionales. Si vence el plazo, conserva el avance e indica el punto exacto de reanudación. Publica solo con autorización.
 
 **Ejemplo.** Si una prueba ya demuestra que la actualización queda aplazada al liberarse SQLite, usa esa prueba para verificar la corrección y revisa las guardas afectadas. Repite el banco de rendimiento solo si el cambio puede afectar la captura o lo exige la validación acordada.
+
+## Cierre del entorno de desarrollo
+
+Aplicar la política de limpieza de AGENTS.md: comenzar desde origin/main verificado, usar worktrees internos solo cuando sean necesarios y preservar pendientes en ramas locales recuperables. Antes de retirar cualquier recurso, identificar sus consumidores y comprobar contenido, referencias, archivos ignorados y datos protegidos. Reutilizar respaldos; conservar solo evidencia útil fuera del código y retirar temporales al cerrar la tarea. No crear clones o carpetas auxiliares permanentes en `~/dev2026/`. Mantener los directorios principales sin desarrollos inconclusos mezclados y declarar expresamente cualquier pendiente que impida su limpieza.

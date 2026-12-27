@@ -137,3 +137,16 @@ No inventar comandos alternativos si estos existen en el repo.
 - Reuse shared SQLite, outbox, sync, recovery and conflict surfaces. Do not introduce parallel queues or incident inboxes.
 - New guarantees must preserve local interaction after durable commit; no extra remote checks on the normal capture critical path without demonstrated necessity.
 - Capability loss retains intentions and decisions. Never retry FACT through a legacy endpoint, regenerate an idempotency key or confirm from another intention's equal snapshot.
+
+## Limpieza y consolidación permanente del entorno
+
+- Mantener únicamente los repositorios oficiales `~/dev2026/opco-client` y `~/dev2026/operational-core`; no crear clones completos por defecto ni carpetas auxiliares permanentes de desarrollo fuera de ellos.
+- Antes de desarrollar, aplicar la regla de sincronización segura de main: revisar pendientes y worktrees, actualizar origin/main y partir de su SHA verificado sin sobrescribir trabajo.
+- Usar worktrees solo cuando aporten aislamiento necesario y ubicarlos dentro del repositorio correspondiente. Al cerrar la tarea, verificar HEAD, índice, archivos tracked, untracked e ignorados antes de retirarlos mediante Git.
+- Preservar desarrollos inconclusos en ramas locales descriptivas `pending/*` o `preserve/*`, manteniendo su base y, cuando sea relevante, las capas staged y unstaged. Verificar recuperación por contenido antes de retirar originales; no publicarlos automáticamente.
+- Mantener los directorios principales en main y sin trabajo funcional inconcluso mezclado. Los cambios documentales autorizados pendientes de commit deben declararse expresamente; nunca ocultar pendientes con ignore, skip-worktree o cambios de permisos.
+- Reutilizar respaldos existentes. Guardar fuera de los repositorios únicamente material necesario de recuperación en `~/.local/share/opco/backups/` y evidencia útil en `~/.local/share/opco/evidence/`; no crear ZIP, informes o copias completas por rutina.
+- Antes de mover o eliminar dependencias, revisar procesos, enlaces directos e indirectos y consumidores externos. Conservar las dependencias necesarias para desarrollar; una compilación regenerable no equivale a un artefacto de rollback protegido.
+- Conservar secretos y configuraciones fuera de Git. No borrar ni trasladar automáticamente sesiones, perfiles, SQLite/OPFS, outbox, bases PostgreSQL, respaldos cifrados, claves, trabajos exclusivos ni artefactos de retorno.
+- Al cerrar cada intervención, retirar recursos temporales prescindibles, comprobar referencias y enlaces, e informar cualquier excepción conservada y el motivo. La limpieza no autoriza push, despliegues ni cambios productivos.
+- Las instalaciones heredadas de dependencias compartidas que impidan retirar un worktree pueden conservarse en `~/.local/share/opco/dependencies/`, con identidad, consumidores y enlaces verificados; retirarlas cuando dejen de tener consumidores. No convertirlas en clones ni crear instalaciones nuevas por rutina.
