@@ -1,12 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { OperationalCalendar } from "@/lib/operational-calendar";
 
-export function OperationalCalendarEditor({ initial, options, errors }: {
+export function OperationalCalendarEditor({ initial, options, errors, onEnabledChange }: {
+  onEnabledChange?: (enabled: boolean) => void;
   initial?: OperationalCalendar; options: { id: string; label: string; isActive: boolean }[]; errors?: string[];
 }) {
   const [enabled, setEnabled] = useState(!!initial);
   const [calendar, setCalendar] = useState<OperationalCalendar>(initial ?? { version: 1, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, dayStart: "00:00", bands: [] });
+  useEffect(() => { onEnabledChange?.(enabled); }, [enabled, onEnabledChange]);
   return <fieldset className="grid gap-3 rounded-md border border-border p-4">
     <legend>Día operativo y franjas (opcional)</legend>
     <input type="hidden" name="operationalCalendar" value={enabled ? JSON.stringify(calendar) : ""}/>

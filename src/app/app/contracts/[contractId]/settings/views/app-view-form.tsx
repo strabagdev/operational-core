@@ -1,5 +1,7 @@
 "use client";
 
+import {chooseWorkflowGoal, describeWorkflowBehavior, type WorkflowBehaviorContext} from "./workflow-behavior";
+import type { OperationIntegrity } from "@/lib/operation-integrity";
 import {OperationIntegrityEditor} from "./operation-integrity-editor";
 import {OperationalCalendarEditor} from "./operational-calendar-editor";
 import {SubjectPresentationEditor} from "./subject-presentation-editor";
@@ -235,6 +237,13 @@ export function AppViewForm({
     (initialValues?.config.type === "WORKFLOW" ? initialValues.config.workflowKey : "attendance"),
   );
   const [repetitionPolicy, setRepetitionPolicy] = useState(valueFromState(state, "repetitionPolicy") || (initialValues?.config.type === "WORKFLOW" && initialValues.config.workflowKey === "attendance" ? initialValues.config.repetitionPolicy : undefined) || "ONE_PER_DAY");
+  const [operationIntegrity, setOperationIntegrity] = useState<OperationIntegrity | undefined>(() => {
+    const restored=valueFromState(state,"operationIntegrity");
+    if(restored){try{return JSON.parse(restored);}catch{return undefined;}}
+    return initialValues?.config.type === "WORKFLOW" ? initialValues.config.operationIntegrity : undefined;
+  });
+  const [operationalDayEnabled, setOperationalDayEnabled] = useState(initialValues?.config.type === "WORKFLOW" && !!initialValues.config.operationalCalendar);
+  const [identityFieldIds, setIdentityFieldIds] = useState<string[]>(valuesFromState(state, "identityFieldIds") ?? (initialValues?.config.type === "WORKFLOW" && initialValues.config.workflowKey === "state-update" ? initialValues.config.uniqueness.fieldIds ?? [] : []));
   const [personFieldId, setPersonFieldId] = useState(
     valueFromState(state, "personFieldId") ||
     (initialValues?.config.type === "WORKFLOW" && initialValues.config.workflowKey === "attendance"
@@ -322,6 +331,15 @@ export function AppViewForm({
       ? initialValues.config.historyMode
       : "append"),
   );
+  const behaviorContext: WorkflowBehaviorContext = {
+        subjectLabel: targetEntityType?.fields.find(field => field.id === (workflowKey === "attendance" ? personFieldId : subjectFieldId))?.name ?? "campo de relación configurado",
+        dateLabel: targetEntityType?.fields.find(field => field.id === dateFieldId)?.name,
+        identityLabels: identityFieldIds.map(id => targetEntityType?.fields.find(field => field.id === id)?.name ?? "campo configurado no disponible"),
+        uniquenessMode: workflowKey === "attendance" ? "subject-date" : uniquenessMode,
+        historyMode: workflowKey === "attendance" ? repetitionPolicy === "ONE_PER_DAY" ? "update-current" : "append" : historyMode,
+        repetitionPolicy: workflowKey === "attendance" ? repetitionPolicy : undefined,
+        operationalDay: workflowKey === "attendance" && operationalDayEnabled,
+  };
   const [dashboardEntityTypeIds, setDashboardEntityTypeIds] = useState<Set<string>>(
     new Set(valuesFromState(state, "entityTypeIds") ??
       (initialValues?.config.type === "DASHBOARD"
@@ -814,7 +832,17 @@ export function AppViewForm({
           fieldErrors={state.fieldErrors}
           groupByFieldKey={groupByFieldKey}
           dateFieldId={dateFieldId}
-          identityFieldIds={valuesFromState(state, "identityFieldIds") ?? (initialValues?.config?.type === "WORKFLOW" && initialValues.config.workflowKey === "state-update" ? initialValues.config.uniqueness.fieldIds ?? [] : [])}
+          identityFieldIds={identityFieldIds}
+          setIdentityFieldIds={setIdentityFieldIds}
+          behaviorContext={behaviorContext}
+          operationIntegrity={operationIntegrity}
+          setOperationIntegrity={setOperationIntegrity}
+          onGoalChange={goal => {
+            const next=chooseWorkflowGoal(behaviorContext,operationIntegrity,goal);if(!next)return;
+            if(workflowKey === "attendance" && next.repetitionPolicy)setRepetitionPolicy(next.repetitionPolicy);
+            if(workflowKey === "state-update")setHistoryMode(next.historyMode);
+            setOperationIntegrity(next.integrity);
+          }}
           extraFieldIds={extraFieldIds}
           appViews={appViews}
           latestByRelationRelatedEntityTypeId={latestByRelationRelatedEntityTypeId}
@@ -887,17 +915,13 @@ export function AppViewForm({
         />
       )}
 
-      {type === "WORKFLOW" ? <OperationIntegrityEditor initial={(() => {
-        const restored=valueFromState(state,"operationIntegrity");
-        if (restored) { try { return JSON.parse(restored); } catch { return undefined; } }
-        return initialValues?.config.type === "WORKFLOW" ? initialValues.config.operationIntegrity : undefined;
-      })()} /> : null}
+      {type === "WORKFLOW" ? <OperationIntegrityEditor value={operationIntegrity} onChange={setOperationIntegrity} context={behaviorContext} /> : null}
       {type === "PANEL" || type === "WORKFLOW" && workflowKey === "attendance" ? <TransitionNoticeEditor
         value={valueFromState(state,"transitionNotice", initialValues?.config && "transitionNotice" in initialValues.config && initialValues.config.transitionNotice ? JSON.stringify(initialValues.config.transitionNotice) : "")}
         errors={state.fieldErrors?.transitionNotice}/>:null}
       {type === "WORKFLOW" && workflowKey === "attendance" ? <OperationalCalendarEditor
         initial={initialValues?.config.type==="WORKFLOW" && initialValues.config.workflowKey==="attendance" ? initialValues.config.operationalCalendar : undefined}
-        options={statusField?.options??[]} errors={state.fieldErrors?.operationalCalendar}/>:null}
+        options={statusField?.options??[]} onEnabledChange={setOperationalDayEnabled} errors={state.fieldErrors?.operationalCalendar}/>:null}
       {type === "WORKFLOW" ? <details className="rounded-md border border-border p-4">
         <summary className="cursor-pointer text-sm font-medium">Protección de escrituras del destino (opcional)</summary>
         <p className="mt-2 text-sm text-muted-foreground">Sin política se conserva el comportamiento actual. Configura primero una experiencia existente. Usa version 1, mode workflow-only, acceptNewCommands y allowedAppViewIds. Pausa las capturas antes de desarmar.</p>
@@ -3857,6 +3881,11 @@ function ConfigFields({
   entityTypeId,
   entityTypes,
   identityFieldIds,
+  setIdentityFieldIds,
+  behaviorContext,
+  operationIntegrity,
+  setOperationIntegrity,
+  onGoalChange,
   extraFieldIds,
   fieldErrors,
   groupByFieldKey,
@@ -3948,6 +3977,11 @@ function ConfigFields({
   entityTypeId: string;
   entityTypes: AppViewEntityTypeOption[];
   identityFieldIds: string[];
+  setIdentityFieldIds: (value: string[]) => void;
+  behaviorContext: WorkflowBehaviorContext;
+  operationIntegrity?: OperationIntegrity;
+  setOperationIntegrity: (value:OperationIntegrity|undefined)=>void;
+  onGoalChange: (goal:"state"|"independent")=>void;
   extraFieldIds: Set<string>;
   fieldErrors?: Record<string, string[]>;
   groupByFieldKey: string;
@@ -4027,6 +4061,7 @@ function ConfigFields({
     const activeStatusOptions = statusField?.options.filter((option) => option.isActive) ?? [];
     const selectedStateFields = activeTargetFields.filter((field) => stateFieldIds.has(field.id));
     const effectiveExtraFieldIds = new Set(Array.from(extraFieldIds).filter((fieldId) => !stateFieldIds.has(fieldId)));
+    const behavior = describeWorkflowBehavior(behaviorContext, operationIntegrity?.semantics === "FACT");
 
     return (
       <fieldset className="grid gap-3 rounded-md border border-border p-3">
@@ -4067,6 +4102,7 @@ function ConfigFields({
             setDefaultCheckInOptionId(firstActiveOptionId(nextStatusField));
             setObservationFieldId(firstActiveFieldId(nextTarget, "TEXTAREA"));
             setContextFieldIds([]);
+            setIdentityFieldIds([]);
             setStateFieldIds(nextStatusFieldId ? new Set([nextStatusFieldId]) : new Set());
             setRequiredStateFieldIds(nextStatusFieldId ? new Set([nextStatusFieldId]) : new Set());
             setExtraFieldIds(new Set());
@@ -4076,7 +4112,7 @@ function ConfigFields({
           errors={fieldErrors?.targetEntityTypeId}
         />
         <label className="grid gap-2 text-sm font-medium">
-          Workflow
+          Flujo de trabajo
           <select
             className="h-10 rounded-md border border-input bg-background px-3 text-sm font-normal outline-none ring-ring focus-visible:ring-2"
             name="workflowKey"
@@ -4090,6 +4126,64 @@ function ConfigFields({
             ))}
           </select>
         </label>
+        <fieldset className="grid gap-3 rounded border p-3">
+          <legend>Comportamiento del registro</legend>
+          <label className="grid gap-2">¿Qué quieres hacer?
+            <select value={behavior.goal} onChange={event=>onGoalChange(event.target.value as "state"|"independent")} className="min-h-11 rounded border px-3">
+              <option value="state" disabled={behaviorContext.uniquenessMode === "none"}>Mantener información actualizada</option>
+              <option value="independent">Registrar acciones independientes</option>
+            </select>
+            <span className="text-sm text-muted-foreground">{behavior.goal === "state" ? "Cada registro representa el estado de un elemento. Dos operaciones coincidentes pueden representar la misma información." : "Cada operación representa un acontecimiento que se conserva individualmente, aunque sus datos coincidan."}</span>
+            {behaviorContext.uniquenessMode === "none" ? <span>Para mantener información, configura primero los campos de coincidencia.</span> : null}
+          </label>
+          {workflowKey === "attendance" ? <p><strong>¿Qué campos identifican una coincidencia?</strong> {behavior.identity}. Se utiliza la relación configurada en esta experiencia.</p> : <SelectControl
+                label="¿Qué campos identifican una coincidencia?"
+                name="uniquenessMode"
+                onChange={value => {
+                  setUniquenessMode(value);
+                  const nextMode=value === "subject-date-fields" ? "update-current" : historyMode;
+                  if(value === "subject-date-fields")setHistoryMode(nextMode);
+                  if(behavior.goal === "independent" && value !== "none"){
+                    const next=chooseWorkflowGoal({...behaviorContext,uniquenessMode:value,historyMode:nextMode},operationIntegrity,"independent");if(next)setOperationIntegrity(next.integrity);
+                  }
+                }}
+                options={[
+                  { label: "No agrupar por coincidencia", value: "none" },
+                  { label: activeTargetFields.find(field => field.id === subjectFieldId)?.name ?? "Relación configurada", value: "subject" },
+                  ...(activeTargetFields.some(field => field.type === "DATE" && !field.multiple) || uniquenessMode === "subject-date" || uniquenessMode === "subject-date-fields" ? [
+                    { label: `${activeTargetFields.find(field => field.id === subjectFieldId)?.name ?? "Relación configurada"} + ${activeTargetFields.find(field => field.id === dateFieldId)?.name ?? "fecha configurada"}`, value: "subject-date" },
+                  ] : []),
+                  ...(activeTargetFields.some(field => field.type === "DATE" && !field.multiple) && activeTargetFields.some(field => field.type === "SELECT" && !field.multiple && !stateFieldIds.has(field.id) && !extraFieldIds.has(field.id)) || uniquenessMode === "subject-date-fields" ? [
+                    { label: "Relación, fecha y campos adicionales de identidad", value: "subject-date-fields" },
+                  ] : []),
+                ]}
+                value={uniquenessMode}
+              />}
+            {workflowKey === "state-update" && uniquenessMode === "subject-date-fields" ? <div className="grid gap-2">
+              <p>Campos adicionales de coincidencia. Requieren crear o actualizar el registro actual, una fecha y una entidad destino nueva. Solo se admiten listas de opciones simples, sin repetir campos de estado o extra.</p>
+              {activeTargetFields.filter(field => field.type === "SELECT" && !field.multiple && !stateFieldIds.has(field.id) && !extraFieldIds.has(field.id)).map(field => <label key={field.id}><input type="checkbox" name="identityFieldIds" value={field.id} checked={identityFieldIds.includes(field.id)} onChange={event => setIdentityFieldIds(event.target.checked ? [...identityFieldIds, field.id] : identityFieldIds.filter(id => id !== field.id))} /> {field.name}</label>)}
+              <FieldError errors={fieldErrors?.identityFieldIds} />
+            </div> : null}
+          <p><strong>¿Durante qué período se evalúa la coincidencia?</strong> {behavior.period}. {behaviorContext.operationalDay ? "El calendario existente determina el inicio del día." : "Este ámbito se deriva de los campos de coincidencia; no añade un período nuevo."}</p>
+          {workflowKey === "attendance" ? <label className="grid gap-2">¿Se permiten registros repetidos?
+            <select name="repetitionPolicy" value={repetitionPolicy} onChange={event=>{
+              const nextPolicy=event.target.value;setRepetitionPolicy(nextPolicy);
+              if(behavior.goal === "independent" && nextPolicy === "ONE_PER_DAY"){
+                const next=chooseWorkflowGoal({...behaviorContext,historyMode:"update-current",repetitionPolicy:nextPolicy},operationIntegrity,"independent");if(next)setOperationIntegrity(next.integrity);
+              }
+            }} className="min-h-11 rounded border px-3">
+              <option value="ONE_PER_DAY">No permitir</option><option value="MULTIPLE_WITH_WARNING">Permitir con advertencia</option><option value="MULTIPLE">Permitir</option>
+            </select><FieldError errors={fieldErrors?.repetitionPolicy}/>
+          </label> : behavior.goal === "independent" && uniquenessMode !== "none" && uniquenessMode !== "subject-date-fields" ? <label className="grid gap-2">¿Se permiten registros repetidos?
+            <select name="historyMode" value={historyMode} onChange={event=>{
+              const nextMode=event.target.value;setHistoryMode(nextMode);
+              if(nextMode === "update-current"){
+                const next=chooseWorkflowGoal({...behaviorContext,historyMode:nextMode},operationIntegrity,"independent");if(next)setOperationIntegrity(next.integrity);
+              }
+            }} className="min-h-11 rounded border px-3"><option value="append">Permitir</option><option value="update-current">No permitir</option></select>
+          </label> : <><p><strong>¿Se permiten registros repetidos?</strong> {behavior.repetitions}. Este comportamiento se deriva de la configuración efectiva.</p><input type="hidden" name="historyMode" value={historyMode}/></>}
+
+        </fieldset>
         {workflowKey === "state-update" ? (
           <div className="grid gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -4112,37 +4206,13 @@ function ConfigFields({
                 value={dateFieldId}
                 errors={fieldErrors?.dateFieldId}
               />
-              <SelectControl
-                label="Unicidad"
-                name="uniquenessMode"
-                onChange={setUniquenessMode}
-                options={[
-                  { label: "Sin unicidad", value: "none" },
-                  { label: "Sujeto", value: "subject" },
-                  { label: "Sujeto + fecha", value: "subject-date" },
-                  { label: "Sujeto + fecha + contexto", value: "subject-date-fields" },
-                ]}
-                value={uniquenessMode}
-              />
-              <SelectControl
-                label="Historial"
-                name="historyMode"
-                onChange={setHistoryMode}
-                options={[
-                  { label: "Agregar evento", value: "append" },
-                  { label: "Actualizar actual", value: "update-current" },
-                ]}
-                value={historyMode}
-              />
+
             </div>
-            {uniquenessMode === "subject-date-fields" ? <div className="grid gap-2">
-              <p>Identidad adicional (obligatoria). Sólo Actualizar actual; entidad destino nueva. Estos campos no deben seleccionarse también como estado o extra.</p>
-              {activeTargetFields.filter(field => field.type === "SELECT" && !field.multiple).map(field => <label key={field.id}><input type="checkbox" name="identityFieldIds" value={field.id} defaultChecked={identityFieldIds.includes(field.id)} /> {field.name}</label>)}
-              <FieldError errors={fieldErrors?.identityFieldIds} />
-            </div> : null}
+
             <FieldChecklist
               fields={activeTargetFields.filter((field) =>
                 stateUpdateStateFieldTypes.has(field.type) &&
+                (uniquenessMode !== "subject-date-fields" || ![subjectFieldId, dateFieldId, ...identityFieldIds].includes(field.id) || stateFieldIds.has(field.id)) &&
                 (!extraFieldIds.has(field.id) || stateFieldIds.has(field.id))
               )}
               label="Campos de estado"
@@ -4172,6 +4242,7 @@ function ConfigFields({
             <FieldChecklist
               fields={activeTargetFields.filter((field) =>
                 stateUpdateExtraFieldTypes.has(field.type) &&
+                (uniquenessMode !== "subject-date-fields" || !identityFieldIds.includes(field.id) || extraFieldIds.has(field.id)) &&
                 !stateFieldIds.has(field.id)
               )}
               label="Campos extra"
@@ -4200,15 +4271,7 @@ function ConfigFields({
                 <input name="captureTimeZone" value={captureTimeZone} onChange={e=>setCaptureTimeZone(e.target.value)} disabled={!captureTimeFieldId} placeholder="Zona IANA, por ejemplo America/Santiago" className="min-h-11 rounded-md border px-3" />
                 <span>Se almacena un instante UTC; esta zona sólo determina su presentación.</span>
               </label>
-              <label className="grid gap-2 text-sm">Repetición de registros
-                <select name="repetitionPolicy" value={repetitionPolicy} onChange={event=>setRepetitionPolicy(event.target.value)} className="min-h-11 rounded-md border px-3">
-                  <option value="ONE_PER_DAY">Uno por día</option>
-                  <option value="MULTIPLE_WITH_WARNING">Varios por día con advertencia</option>
-                  <option value="MULTIPLE">Varios por día sin advertencia</option>
-                </select>
-                <span>Los registros adicionales son independientes. Editar modifica sólo el registro seleccionado.</span>
-                <FieldError errors={fieldErrors?.repetitionPolicy}/>
-              </label>
+
               <FieldSelect
                 fields={activeTargetFields}
                 label="Campo Persona"
@@ -4243,7 +4306,7 @@ function ConfigFields({
               />
               <OptionSelect
                 errors={fieldErrors?.defaultCheckInOptionId}
-                label="Estado por defecto de checking"
+                label="Estado predeterminado al registrar"
                 name="defaultCheckInOptionId"
                 onChange={setDefaultCheckInOptionId}
                 options={activeStatusOptions}
@@ -5023,7 +5086,7 @@ function OrderedFieldChecklist({
     <fieldset className="grid gap-2 rounded-md border border-border p-3">
       <legend className="px-1 text-sm font-medium">{label}</legend>
       {orderedFields.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No hay campos SELECT o RELATION simples adicionales compatibles.</p>
+        <p className="text-sm text-muted-foreground">No hay campos adicionales compatibles de lista de opciones o relación simple.</p>
       ) : (
         <div className="grid gap-2">
           {orderedFields.map((field) => {
@@ -5148,7 +5211,7 @@ function ReportValueDisplayFields({
 
   return (
     <fieldset className="grid gap-2 rounded-md border border-border p-3">
-      <legend className="px-1 text-sm font-medium">Presentación de valores SELECT</legend>
+      <legend className="px-1 text-sm font-medium">Presentación de valores de lista de opciones</legend>
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map((field) => (
           <label className="grid gap-2 text-sm font-medium" key={field.id}>

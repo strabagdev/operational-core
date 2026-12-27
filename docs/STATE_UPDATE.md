@@ -1174,3 +1174,19 @@ La confirmación de estado equivalente no garantiza propiedad de una intención 
 ## S07.4 — conflictos FACT en transporte legacy
 
 Tras persistir atómicamente intención y recibo, POST state-update devuelve426 INDEPENDENT_OPERATION_CLIENT_UPDATE_REQUIRED para un conflicto FACT sin comando independentOperation validado. No altera el recibo central ni respuestas STATE/modernas/aceptadas. V2.1 conserva failed/outbox y requiere actualizar para resolver, sin ofrecer convergencia STATE. Replays mantienen la guarda. Los conflictos ya expuestos por una versión anterior requieren actualizar el perfil. Publicación y activación FACT separadas.
+
+## Presentación administrativa genérica de las capacidades existentes
+
+El formulario describe cómo se registra, qué campos identifican coincidencias, el ámbito temporal efectivo y las repeticiones. Reutiliza los mismos nombres y valores de formulario: no introduce una política de escritura ni modifica el protocolo. Internamente, `append` crea un registro y `update-current` con identidad permite crear o actualizar; no son selectores adicionales de intención. Sin identidad la creación es fija. No existe un modo configurable de actualización exclusiva.
+
+La relación y la fecha se seleccionan en sus campos existentes. La coincidencia compuesta conserva sus restricciones actuales: relación, fecha y campos SELECT simples de identidad, entidad destino nueva y `update-current`. No se ofrecen combinaciones arbitrarias de relaciones. El período es información derivada: sin restricción temporal, valor del DATE configurado o día operacional del adaptador que ya expone calendario. No se añaden semana, mes, turno como agrupación ni períodos personalizados. Las franjas del calendario no se convierten en una nueva identidad temporal.
+
+El selector de repetición solo aparece donde existe esa capacidad; conserva ONE_PER_DAY, MULTIPLE_WITH_WARNING y MULTIPLE. En el resto se informa el comportamiento derivado, sin simular una capacidad seleccionable. MULTIPLE_WITH_WARNING conserva STATE y append, incluida la confirmación offline; no se activa FACT por inferencia.
+
+La primera pregunta expresa la intención funcional; no se repite en otro selector de operación o semántica. FACT/STATE permanecen internos. El campo oculto conserva la declaración existente, sus permisos y textos al cargar. La resolución y las excepciones se muestran solo en el contexto que realmente las admite. Omitir una declaración sigue sin crear una migración implícita. «¿Qué ocurrirá?» usa los nombres de los campos y el ámbito temporal vigentes; no presupone personas ni un servicio concreto.
+
+Este ajuste no modifica Core escritor, Client, persistencia, recibos, reconciliación, A01.1 ni la configuración productiva. Las experiencias sin esta capacidad de escritura mantienen su presentación y comportamiento existentes.
+
+La primera pregunta «¿Qué quieres hacer?» distingue mantener información actualizada de registrar acciones independientes. Es una proyección de la combinación efectiva, no un parámetro persistido ni una equivalencia FACT/STATE. Al cargar no cambia ninguna declaración. Una elección explícita de intención independiente con append conserva STATE/ausencia de declaración; cuando hay actualización por identidad necesita la protección independiente existente. Las repeticiones siguen siendo una decisión distinta y usan solo los valores ya soportados. No hay otro selector de semántica o tipo de operación. Las excepciones autorizadas conservan su control contextual. Al cambiar destino se limpia también la selección local de identidad.
+
+Terminología visible del editor: «Flujo de trabajo», «Lista de opciones» y «Relación». El antiguo texto «Estado por defecto de checking» significa el valor inicial al registrar, no una espera de verificación: se presenta como «Estado predeterminado al registrar». Los identificadores y valores internos, incluidas las etiquetas configuradas por el administrador, no se traducen.

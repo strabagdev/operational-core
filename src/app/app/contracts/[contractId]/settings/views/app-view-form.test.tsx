@@ -601,7 +601,7 @@ describe("AppViewForm", () => {
     expect(html).toContain("Campo Persona");
     expect(html).toContain("Campo Fecha");
     expect(html).toContain("Campo Estado");
-    expect(html).toContain("Estado por defecto de checking");
+    expect(html).toContain("Estado predeterminado al registrar");
     expect(html).toContain("Campo Observación");
     expect(html).toContain("Campos de contexto");
     expect(html).toContain("Turno");
