@@ -14,3 +14,17 @@ Simplifica cada cambio sin perder funciones productivas. Aplica esta pauta dentr
 ## Cierre del entorno de desarrollo
 
 Aplicar la política de limpieza de AGENTS.md: comenzar desde origin/main verificado, usar worktrees internos solo cuando sean necesarios y preservar pendientes en ramas locales recuperables. Antes de retirar cualquier recurso, identificar sus consumidores y comprobar contenido, referencias, archivos ignorados y datos protegidos. Reutilizar respaldos; conservar solo evidencia útil fuera del código y retirar temporales al cerrar la tarea. No crear clones o carpetas auxiliares permanentes en `~/dev2026/`. Mantener los directorios principales sin desarrollos inconclusos mezclados y declarar expresamente cualquier pendiente que impida su limpieza.
+
+## Evolución desde baseline-1.0
+
+La Línea Base Operativa 1.0 es el mínimo funcional productivo del 27-12-2026 y se amplía con cada capacidad aprobada posteriormente. «Todo lo que actualmente funciona en producción debe seguir funcionando; más capacidades, nunca menos». Sólo el propietario puede autorizar expresamente una reducción o incompatibilidad.
+
+Antes de intervenir, fijar objetivo concreto, alcance, aceptación, tiempo total y término. No reiniciar el presupuesto con ajustes ni abrir frentes por oportunidades encontradas. Antes de programar, resolver por configuración si es posible; después reutilizar, simplificar sin perder capacidades y sólo entonces desarrollar una capacidad genérica. OPCO es una plataforma de Entidades + Campos + Relaciones + Reglas + Experiencias + Presentación; priorizar valor operacional y conectividad limitada.
+
+Reutilizar pruebas y evidencias sólo si código relevante, configuración y condiciones siguen siendo aplicables. Registrar qué se ejecuta, qué se reutiliza y qué sólo se inspecciona. Empezar por comprobaciones dirigidas; ampliar suites y compatibilidad cuando el riesgo lo exija. Los checks habituales siguen siendo controles disponibles/obligatorios cuando resulten aplicables al cambio; una tarea sólo documental no repite pruebas, builds o benchmarks acreditados. No debilitar expectativas ni aumentar timeouts para aprobar; comparar rendimiento únicamente bajo condiciones equivalentes cuando corresponda.
+
+Cerrar al cumplir el objetivo, preservar las capacidades, completar validación proporcional, resolver todo P0/P1 aplicable, documentar limitaciones aceptadas, limpiar de forma segura y comprobar la publicación cuando esté autorizada. No exigir perfección ni lanzar otra iteración. Hallazgos independientes van al backlog, sin implementarlos automáticamente; ante un crítico proteger integridad, informar y determinar su relación con la publicación afectada.
+
+Clasificación común: **P0** integridad/seguridad/indisponibilidad general; **P1** operación esencial, regresión significativa o incompatibilidad/sync sin recuperación segura; ambos bloquean la publicación afectada. **P2** limitación localizada con alternativa segura, diferible sólo con aceptación explícita; **P3** mejora no bloqueante por sí sola; **EVOLUCIÓN** capacidad futura planificada aparte. No rebajar prioridades para aprobar ni aceptar automáticamente un defecto preexistente.
+
+La política de limpieza anterior sigue íntegra. Preservar originales, ramas pendientes y datos offline; no generar clones, informes, respaldos o worktrees permanentes por rutina. Los tags de código no sustituyen respaldos de datos ni comprobaciones de rollback. No crear futuros hitos de línea base automáticamente.
